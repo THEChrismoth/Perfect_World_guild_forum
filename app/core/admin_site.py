@@ -23,6 +23,7 @@ APP_ORDER = [
     ('auth', 'users'),
     ('core', 'settings'),
     ('backups', 'database'),
+    ('journals', 'file-text'),
 ]
 APP_POSITION = {label: index for index, (label, _) in enumerate(APP_ORDER)}
 APP_ICON = dict(APP_ORDER)
@@ -31,7 +32,7 @@ APP_ICON = dict(APP_ORDER)
 NAV_GROUPS = [
     ('Гильдия', ('reception', 'profiles', 'events', 'skirmishes', 'auction', 'koslist')),
     ('Сообщество', ('forum', 'notifications', 'teamspeak')),
-    ('Система', ('auth', 'core', 'backups')),
+    ('Система', ('auth', 'core', 'backups', 'journals')),
 ]
 
 
@@ -39,6 +40,15 @@ class GuildAdminSite(admin.AdminSite):
     index_title = 'Дашборд'
     # Стандартное меню Django заменено своим (templates/admin/includes/sidebar.html).
     enable_nav_sidebar = False
+
+    def register(self, model_or_iterable, admin_class=None, **options):
+        from journals.admin_hooks import AuditAdminMixin
+
+        base = admin_class or admin.ModelAdmin
+        audited_class = type(
+            base.__name__, (AuditAdminMixin, base), {'__module__': base.__module__}
+        )
+        return super().register(model_or_iterable, audited_class, **options)
 
     def each_context(self, request):
         from .accents import accent_menu

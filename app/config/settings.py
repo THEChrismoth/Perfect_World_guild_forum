@@ -56,6 +56,7 @@ INSTALLED_APPS = [
     'events',
     'skirmishes',
     'backups',
+    'journals',
     'teamspeak',
     'demo',
 ]
