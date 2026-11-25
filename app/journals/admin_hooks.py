@@ -38,8 +38,9 @@ class AuditAdminMixin:
     def delete_model(self, request, obj):
         entry = action_entry(request.user, ActionEntry.Action.DELETE, obj, before=snapshot(obj))
         with transaction.atomic(using=router.db_for_write(self.model)):
-            super().delete_model(request, obj)
+            # При удалении своего аккаунта связь сбросится, а сохранённый ID останется.
             entry.save()
+            super().delete_model(request, obj)
 
     def delete_queryset(self, request, queryset):
         relations = [
@@ -59,5 +60,5 @@ class AuditAdminMixin:
                 )
                 for obj in queryset.prefetch_related(*relations)
             ]
-            super().delete_queryset(request, queryset)
             ActionEntry.objects.bulk_create(entries)
+            super().delete_queryset(request, queryset)

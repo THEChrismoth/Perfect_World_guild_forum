@@ -1,6 +1,7 @@
 from django.apps import apps
+from django.contrib import admin
 from django.contrib.auth.models import Group, User
-from django.test import TestCase, override_settings
+from django.test import RequestFactory, TestCase, override_settings
 from django.urls import reverse
 
 from core.roles import MODERATOR_GROUP
@@ -79,3 +80,13 @@ class AdminActionJournalTests(TestCase):
             model = apps.get_model(label)
             for name in names:
                 self.assertIsNotNone(model._meta.get_field(name))
+
+    def test_removing_actor_preserves_the_deletion_record(self):
+        actor_id = self.admin_user.pk
+        request = RequestFactory().post('/admin/auth/user/delete/')
+        request.user = self.admin_user
+        admin.site.get_model_admin(User).delete_model(request, self.admin_user)
+        entry = ActionEntry.objects.get(action=ActionEntry.Action.DELETE)
+        self.assertIsNone(entry.actor)
+        self.assertEqual(entry.actor_id_at_action, actor_id)
+        self.assertEqual(entry.object_id, str(actor_id))
