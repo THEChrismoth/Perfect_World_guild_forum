@@ -8,6 +8,8 @@ from django.utils import timezone
 from auction.services import finish_expired_lots
 from backups.models import Backup, BackupSettings
 from backups.services import is_backup_due, recover_interrupted, run_backup
+from journals.errors import record_issue
+from journals.models import ErrorEntry
 
 CHECK_INTERVAL = 30  # Секунд
 
@@ -37,6 +39,7 @@ class Command(BaseCommand):
                 # База еще не готова или миграции не применены — подождем.
                 self.stderr.write(f'База данных недоступна: {error}')
             except Exception as error:
+                record_issue(ErrorEntry.Issue.SCHEDULER_TICK)
                 self.stderr.write(f'Ошибка планировщика: {error}')
 
             for _ in range(CHECK_INTERVAL):
@@ -55,6 +58,7 @@ class Command(BaseCommand):
         except DatabaseError:
             raise
         except Exception as error:
+            record_issue(ErrorEntry.Issue.SCHEDULER_AUCTION)
             self.stderr.write(f'Ошибка завершения аукционов: {error}')
 
         backup_settings = BackupSettings.load()

@@ -10,6 +10,9 @@ import logging
 import urllib.error
 import urllib.request
 
+from journals.errors import record_issue
+from journals.models import ErrorEntry
+
 from .models import SiteSettings
 
 SCRIPT_URL = 'https://captcha.ddos-guard.net/static/api.js'
@@ -54,6 +57,7 @@ def verify_captcha(token, site_settings=None):
         with urllib.request.urlopen(request, timeout=TIMEOUT) as response:
             data = json.loads(response.read() or b'{}')
     except (urllib.error.URLError, TimeoutError, ValueError) as error:
+        record_issue(ErrorEntry.Issue.CAPTCHA_NETWORK)
         logger.warning('Капча DDoS-Guard недоступна: %s', error)
         return 'Не удалось проверить капчу — сервис временно недоступен. Попробуйте через минуту'
 
@@ -62,6 +66,7 @@ def verify_captcha(token, site_settings=None):
 
     codes = data.get('error-codes') or []
     if CONFIG_ERRORS.intersection(codes):
+        record_issue(ErrorEntry.Issue.CAPTCHA_CONFIG)
         logger.error('Капча DDoS-Guard: ошибка настройки ключей %s', codes)
         return 'Капча настроена неверно. Сообщите администратору сайта'
     for code in codes:

@@ -4,8 +4,12 @@
 так удобно при разработке.
 """
 
+import smtplib
+
 from django.conf import settings
 from django.core.mail import EmailMessage, get_connection
+from journals.errors import record_issue
+from journals.models import ErrorEntry
 
 from .models import SiteSettings
 
@@ -42,10 +46,14 @@ def send_site_mail(subject, message, recipients, site_settings=None):
     """
     site_settings = site_settings or SiteSettings.load()
     from_email = site_settings.sender or settings.DEFAULT_FROM_EMAIL
-    EmailMessage(
-        subject=subject,
-        body=message,
-        from_email=from_email,
-        to=recipients,
-        connection=get_mail_connection(site_settings),
-    ).send()
+    try:
+        EmailMessage(
+            subject=subject,
+            body=message,
+            from_email=from_email,
+            to=recipients,
+            connection=get_mail_connection(site_settings),
+        ).send()
+    except (smtplib.SMTPException, OSError):
+        record_issue(ErrorEntry.Issue.MAIL_SEND)
+        raise

@@ -199,6 +199,9 @@ def run_backup(backup):
         Запись журнала с итоговым статусом. Ошибка создания архива даёт failed;
         сбой облака или ротации при готовой локальной копии даёт warning.
     """
+    from journals.errors import record_issue
+    from journals.models import ErrorEntry
+
     backup_settings = BackupSettings.load()
     backup.status = 'running'
     backup.started_at = timezone.now()
@@ -209,6 +212,7 @@ def run_backup(backup):
     try:
         archive_path, encrypted = _build_archive(backup, backup_settings.include_media)
     except Exception as error:
+        record_issue(ErrorEntry.Issue.BACKUP_CREATE)
         _fail(backup, f'Не удалось создать копию: {error}')
         return backup
 
@@ -229,6 +233,7 @@ def run_backup(backup):
         try:
             remote_path = _upload_to_yandex(backup_settings, archive_path)
         except YandexDiskError as error:
+            record_issue(ErrorEntry.Issue.BACKUP_UPLOAD)
             backup.yandex_status = 'failed'
             errors.append(f'Яндекс Диск: {error}')
         else:
@@ -243,12 +248,14 @@ def run_backup(backup):
     try:
         rotate_local(backup_settings.keep_local)
     except OSError as error:
+        record_issue(ErrorEntry.Issue.BACKUP_ROTATE, location='Сервер')
         errors.append(f'Не удалось удалить старые копии на сервере: {error}')
 
     if backup.yandex_status == 'uploaded':
         try:
             rotate_yandex(backup_settings)
         except YandexDiskError as error:
+            record_issue(ErrorEntry.Issue.BACKUP_ROTATE, location='Яндекс Диск')
             errors.append(f'Не удалось удалить старые копии на Яндекс Диске: {error}')
 
     backup.finished_at = timezone.now()

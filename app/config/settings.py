@@ -215,3 +215,14 @@ if DEMO_MODE:
 # Письма сайта отправляет core.mail; пока почта не настроена, они печатаются в консоль.
 EMAIL_BACKEND = 'django.core.mail.backends.console.EmailBackend'
 DEFAULT_FROM_EMAIL = 'webmaster@localhost'
+
+LOGGING = {
+    'version': 1,
+    'disable_existing_loggers': False,
+    'handlers': {
+        'journal_http': {'level': 'ERROR', 'class': 'journals.errors.HttpErrorHandler'},
+    },
+    'loggers': {
+        'django.request': {'handlers': ['journal_http']},
+    },
+}

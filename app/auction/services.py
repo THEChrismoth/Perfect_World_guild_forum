@@ -1,6 +1,8 @@
 from django.urls import reverse
 from django.utils import timezone
 
+from journals.errors import record_issue
+from journals.models import ErrorEntry
 from notifications.models import Notification
 from notifications.utils import send_notification_to_admins
 from .models import AuctionLot
@@ -31,6 +33,7 @@ def finish_expired_lots(now=None):
         problems += 1
         link = reverse('admin:auction_auctionlot_change', args=[lot.pk])
         if not Notification.objects.filter(title=PAYMENT_PROBLEM_TITLE, link=link).exists():
+            record_issue(ErrorEntry.Issue.SCHEDULER_AUCTION, location='Оплата лота')
             send_notification_to_admins(
                 title=PAYMENT_PROBLEM_TITLE,
                 message=f'Лот «{lot.name}»: {message}. Завершите его вручную кнопкой «Завершить аукцион».',

@@ -13,8 +13,13 @@ def apply_task_result(task):
         task: Задача с сохранёнными статусом, результатом и ошибкой от бота.
     """
     from notifications.utils import send_notification
+    from journals.errors import record_issue
+    from journals.models import ErrorEntry
 
     payload = task.payload or {}
+    if task.status == 'failed':
+        location = dict(TsTask.TYPE_CHOICES).get(task.type, 'Неизвестная задача')
+        record_issue(ErrorEntry.Issue.TEAMSPEAK_TASK, location=location)
 
     if task.type == 'create_room':
         room = TsRoom.objects.filter(pk=payload.get('room_id')).first()

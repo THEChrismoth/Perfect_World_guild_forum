@@ -2,8 +2,9 @@ from django.apps import apps
 from django.contrib import admin
 from django.urls import NoReverseMatch, reverse
 from django.utils.html import format_html, format_html_join
+from django.utils import timezone
 
-from .models import ActionEntry
+from .models import ActionEntry, ErrorEntry
 
 
 class JournalAdmin(admin.ModelAdmin):
@@ -53,7 +54,7 @@ class ActionEntryAdmin(JournalAdmin):
         except LookupError:
             return f'{obj.module}.{obj.model_name} #{obj.object_id}'
         label = f'{model._meta.verbose_name} #{obj.object_id}'
-        if obj.action == ActionEntry.Action.DELETE:
+        if obj.action in (ActionEntry.Action.DELETE, ActionEntry.Action.TS_UNLINK):
             return label
         try:
             url = reverse(f'admin:{obj.module}_{obj.model_name}_change', args=[obj.object_id])
@@ -83,3 +84,42 @@ class ActionEntryAdmin(JournalAdmin):
                 for label, (before, after) in obj.changes.items()
             ),
         )
+
+
+@admin.register(ErrorEntry)
+class ErrorEntryAdmin(JournalAdmin):
+    list_display = ('issue', 'source', 'location', 'last_seen', 'occurrences', 'resolved')
+    list_filter = ('source', ('resolved_at', admin.EmptyFieldListFilter), 'last_seen')
+    search_fields = ('location',)
+    list_select_related = ('resolved_by',)
+    readonly_fields = (
+        'issue',
+        'source',
+        'location',
+        'first_seen',
+        'last_seen',
+        'occurrences',
+        'resolved_at',
+        'resolved_by',
+    )
+    fields = readonly_fields
+    actions = ('mark_resolved', 'reopen')
+
+    @admin.display(description='Разобрана', boolean=True, ordering='resolved_at')
+    def resolved(self, obj):
+        return obj.resolved_at is not None
+
+    @admin.action(permissions=['view'], description='Отметить разобранными')
+    def mark_resolved(self, request, queryset):
+        count = queryset.filter(resolved_at__isnull=True).update(
+            resolved_at=timezone.now(),
+            resolved_by=request.user,
+        )
+        self.message_user(request, f'Отмечено разобранными: {count}')
+
+    @admin.action(permissions=['view'], description='Вернуть к разбору')
+    def reopen(self, request, queryset):
+        count = queryset.filter(resolved_at__isnull=False).update(
+            resolved_at=None, resolved_by=None
+        )
+        self.message_user(request, f'Возвращено к разбору: {count}')
