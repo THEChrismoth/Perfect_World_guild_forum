@@ -8,7 +8,14 @@ from .models import ActionEntry
 SNAPSHOT_FIELDS = {
     'auth.user': ('is_active', 'is_staff', 'is_superuser', 'groups', 'user_permissions'),
     'auth.group': ('permissions',),
-    'auction.auctionlot': ('status', 'initial_price', 'current_price', 'min_step', 'end_date'),
+    'auction.auctionlot': (
+        'status',
+        'initial_price',
+        'current_price',
+        'min_step',
+        'end_date',
+        'ended_at',
+    ),
     'core.sitesettings': (
         'email_port',
         'email_security',

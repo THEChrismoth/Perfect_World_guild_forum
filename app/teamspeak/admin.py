@@ -164,9 +164,19 @@ class TsLinkAdmin(SuperuserOnlyMixin, admin.ModelAdmin):
 
     @admin.action(description='Отозвать доступ (снять группу в TeamSpeak и удалить привязку)')
     def revoke(self, request, queryset):
+        from django.db import transaction
+
+        from journals.actions import action_entry, snapshot
+        from journals.models import ActionEntry
+
         count = 0
         for link in queryset:
-            revoke_link(link)
+            entry = action_entry(
+                request.user, ActionEntry.Action.TS_UNLINK, link, before=snapshot(link)
+            )
+            with transaction.atomic():
+                revoke_link(link)
+                entry.save()
             count += 1
         self.message_user(request, f'Отозвано привязок: {count}')
 
@@ -196,13 +206,33 @@ class TsRoomAdmin(SuperuserOnlyMixin, admin.ModelAdmin):
 
     @admin.action(description='Удалить комнаты в TeamSpeak')
     def delete_rooms(self, request, queryset):
+        from django.db import transaction
+
+        from journals.actions import action_entry, record_action, snapshot
+        from journals.models import ActionEntry
+
         for room in queryset:
-            if room.channel_id and room.status == 'active':
-                room.status = 'deleting'
-                room.save(update_fields=['status'])
-                TsTask.enqueue('delete_room', user=room.owner, room_id=room.pk, cid=room.channel_id)
-            else:
-                room.delete()
+            with transaction.atomic():
+                before = snapshot(room)
+                if room.channel_id and room.status == 'active':
+                    room.status = 'deleting'
+                    room.save(update_fields=['status'])
+                    TsTask.enqueue(
+                        'delete_room', user=room.owner, room_id=room.pk, cid=room.channel_id
+                    )
+                    record_action(
+                        request.user,
+                        ActionEntry.Action.TS_REMOVE_ROOM,
+                        room,
+                        before=before,
+                        after=snapshot(room),
+                    )
+                else:
+                    entry = action_entry(
+                        request.user, ActionEntry.Action.DELETE, room, before=before
+                    )
+                    room.delete()
+                    entry.save()
         self.message_user(request, 'Комнаты удаляются')
 
 

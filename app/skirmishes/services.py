@@ -10,6 +10,8 @@ from django.utils import timezone
 
 from core.models import SiteSettings
 from core.roles import is_guild_member
+from journals.actions import record_action, snapshot
+from journals.models import ActionEntry
 from .models import AttendanceCorrection, CodeAttempt, Participant, Skirmish
 
 
@@ -65,6 +67,9 @@ def start_skirmish(actor, title=''):
                 ts_channel=channel,
                 include_children=config.skirmish_include_children,
                 min_minutes=config.skirmish_min_minutes,
+            )
+            record_action(
+                actor, ActionEntry.Action.SKIRMISH_START, session, after=snapshot(session)
             )
             return session, True
     except IntegrityError:
@@ -142,8 +147,16 @@ def finish_skirmish(session_id, actor):
     with transaction.atomic():
         session = Skirmish.objects.select_for_update().get(pk=session_id)
         if session.active:
+            before = snapshot(session)
             session.ended_at = timezone.now()
             session.save(update_fields=['ended_at'])
+            record_action(
+                actor,
+                ActionEntry.Action.SKIRMISH_FINISH,
+                session,
+                before=before,
+                after=snapshot(session),
+            )
         return session
 
 
@@ -168,8 +181,16 @@ def confirm_results(session_id, actor):
         if session.active:
             raise ValidationError('Сначала завершите замес.')
         if not session.reviewed_at:
+            before = snapshot(session)
             session.reviewed_at, session.reviewed_by = timezone.now(), actor
             session.save(update_fields=['reviewed_at', 'reviewed_by'])
+            record_action(
+                actor,
+                ActionEntry.Action.SKIRMISH_CONFIRM,
+                session,
+                before=before,
+                after=snapshot(session),
+            )
         return session
 
 
@@ -205,11 +226,13 @@ def correct_attendance(session_id, actor, user, value, reason):
                 'Корректировка доступна после завершения и до подтверждения итогов.'
             )
         participant = Participant.objects.filter(skirmish=session, user=user).first()
-        if participant is None:
+        added = participant is None
+        if added:
             if not user.is_active or not is_guild_member(user):
                 raise ValidationError('Добавить можно только действующего члена гильдии.')
             participant = Participant.objects.create(skirmish=session, user=user)
-        if participant.attendance_override != value:
+        previous = participant.attendance_override
+        if previous != value:
             AttendanceCorrection.objects.create(
                 participant=participant,
                 actor=actor,
@@ -219,4 +242,17 @@ def correct_attendance(session_id, actor, user, value, reason):
             )
             participant.attendance_override = value
             participant.save(update_fields=['attendance_override'])
+        if added or previous != value:
+            statuses = {None: 'По минутам TeamSpeak', True: 'Участвовал', False: 'Не участвовал'}
+            record_action(
+                actor,
+                ActionEntry.Action.ATTENDANCE,
+                participant,
+                before={} if added else {'Ручной итог': statuses[previous]},
+                after={
+                    'Ручной итог': statuses[value],
+                    'ID игрока': user.pk,
+                    'ID замеса': session.pk,
+                },
+            )
         return participant

@@ -1,6 +1,8 @@
 from django.contrib.auth.models import User, Group
 from django.utils import timezone
 from django.db import transaction
+from journals.actions import record_action
+from journals.models import ActionEntry
 from notifications.utils import VOTE_BUTTON, build_message_html
 from notifications.models import Notification
 from .models import EventNotification, EventRosterEntry, Party
@@ -32,11 +34,12 @@ def get_recipient_users(notification):
 
 
 @transaction.atomic
-def send_event_notification(notification_id):
+def send_event_notification(notification_id, *, actor=None):
     """Отправить уведомление выбранным группам пользователей через модуль notifications.
 
     Args:
         notification_id: ID приглашения на дату ивента.
+        actor: Пользователь, запустивший рассылку вручную.
 
     Returns:
         Число получателей новой рассылки; ноль для отсутствующего, уже отправленного
@@ -119,6 +122,7 @@ def send_event_notification(notification_id):
     # Обновляем время отправки.
     notification.sent_at = timezone.now()
     notification.save()
+    record_action(actor, ActionEntry.Action.INVITE, notification, after={'Получателей': sent_count})
 
     return sent_count
 

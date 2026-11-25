@@ -1,6 +1,9 @@
 from django.core.exceptions import ValidationError
 from django.db import transaction
 
+from journals.actions import record_action
+from journals.models import ActionEntry
+
 from .models import Event, Party, PartyMember, EventNotification, EventAttendance
 
 
@@ -31,13 +34,14 @@ def validate_roster(party, leader, members):
 
 
 @transaction.atomic
-def save_party_roster(party, leader, members):
+def save_party_roster(party, leader, members, *, actor=None):
     """Сохранить отряд под блокировкой общего постоянного состава.
 
     Args:
         party: Сохраняемый отряд.
         leader: Новый лидер либо None.
         members: Новый состав участников без лидера.
+        actor: Пользователь, редактирующий состав, если нужно записать действие.
 
     Returns:
         Отряд с сохранённым лидером и актуальным составом.
@@ -55,6 +59,14 @@ def save_party_roster(party, leader, members):
     )
     members = list(members)
     validate_roster(party, leader, members)
+    before = (
+        {
+            'ID лидера': party.leader_id,
+            'ID участников': sorted(party.members.values_list('user_id', flat=True)),
+        }
+        if actor is not None
+        else None
+    )
     party.leader = leader
     party.save(update_fields=['leader'])
     selected = {user.pk for user in members}
@@ -63,6 +75,9 @@ def save_party_roster(party, leader, members):
     PartyMember.objects.bulk_create(
         [PartyMember(party=party, user=user) for user in members if user.pk not in existing]
     )
+    after = {'ID лидера': party.leader_id, 'ID участников': sorted(selected)}
+    if actor is not None and before != after:
+        record_action(actor, ActionEntry.Action.ROSTER, party, before=before, after=after)
     return party
 
 

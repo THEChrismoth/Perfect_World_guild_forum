@@ -279,7 +279,14 @@ class BackupAdmin(SuperuserOnlyMixin, admin.ModelAdmin):
         if Backup.objects.filter(status__in=('pending', 'running')).exists():
             messages.warning(request, 'Копия уже создается — дождитесь окончания')
         else:
-            Backup.objects.create(trigger='manual', requested_by=request.user)
+            from django.db import transaction
+
+            from journals.actions import record_action
+            from journals.models import ActionEntry
+
+            with transaction.atomic():
+                backup = Backup.objects.create(trigger='manual', requested_by=request.user)
+                record_action(request.user, ActionEntry.Action.BACKUP, backup)
             messages.success(
                 request,
                 'Копия поставлена в очередь и будет создана в течение минуты. Обновите страницу, чтобы увидеть результат',

@@ -251,7 +251,9 @@ def party_edit(request, party_id):
     form = PartyRosterForm(request.POST or None, party=party)
     if request.method == 'POST' and form.is_valid():
         try:
-            save_party_roster(party, form.cleaned_data['leader'], form.cleaned_data['members'])
+            save_party_roster(
+                party, form.cleaned_data['leader'], form.cleaned_data['members'], actor=request.user
+            )
         except ValidationError as error:
             form.add_error(None, error)
         else:
@@ -287,6 +289,8 @@ def invitation_create(request, event_type_slug):
     """Назначить дату и отправляет приглашение вручную."""
     from .forms import InvitationForm
     from .utils import send_event_notification
+    from journals.actions import record_action, snapshot
+    from journals.models import ActionEntry
 
     if not request.user.has_perm('events.add_eventnotification'):
         raise PermissionDenied
@@ -296,8 +300,11 @@ def invitation_create(request, event_type_slug):
         try:
             with transaction.atomic():
                 notification = form.save()
+                record_action(
+                    request.user, ActionEntry.Action.ADD, notification, after=snapshot(notification)
+                )
                 count = (
-                    send_event_notification(notification.pk)
+                    send_event_notification(notification.pk, actor=request.user)
                     if request.POST.get('send') == 'yes'
                     else 0
                 )
@@ -330,7 +337,7 @@ def invitation_send(request, notification_id):
     if notification.event_date < timezone.localdate():
         messages.error(request, 'Нельзя отправить приглашение на прошедшую дату')
     else:
-        count = send_event_notification(notification.pk)
+        count = send_event_notification(notification.pk, actor=request.user)
         messages.success(
             request,
             f'Приглашение отправлено: {count}'

@@ -245,7 +245,12 @@ class PartyAdmin(EventsAdminMixin, NoRelatedPopupsMixin, admin.ModelAdmin):
         form = PartyRosterForm(request.POST if request.method == 'POST' else None, party=party)
         if request.method == 'POST' and form.is_valid():
             try:
-                save_party_roster(party, form.cleaned_data['leader'], form.cleaned_data['members'])
+                save_party_roster(
+                    party,
+                    form.cleaned_data['leader'],
+                    form.cleaned_data['members'],
+                    actor=request.user,
+                )
             except ValidationError as error:
                 form.add_error(None, error)
             else:
@@ -484,7 +489,7 @@ class EventNotificationAdmin(EventsAdminMixin, NoRelatedPopupsMixin, admin.Model
 
     def _send(self, request, obj):
         """Отправить сохранённый черновик и сообщает действительный результат."""
-        result = send_event_notification(obj.pk)
+        result = send_event_notification(obj.pk, actor=request.user)
         if result:
             self.message_user(request, f'Приглашение отправлено: {result} игроков.')
         else:

@@ -143,6 +143,8 @@ class AuctionLot(models.Model):
             откатываются, а лот остаётся активным.
         """
         from profiles.models import Profile
+        from journals.actions import record_action, snapshot
+        from journals.models import ActionEntry
 
         with transaction.atomic():
             # Перечитываем лот с блокировкой, чтобы аукцион нельзя было
@@ -150,6 +152,7 @@ class AuctionLot(models.Model):
             lot = AuctionLot.objects.select_for_update().get(pk=self.pk)
             if lot.status != 'active':
                 return False, 'Аукцион уже завершен или отменен'
+            before = snapshot(lot) if ended_by_user else None
 
             leader = None
             if force_winner_id:
@@ -234,6 +237,19 @@ class AuctionLot(models.Model):
             lot.ended_by = ended_by_user
             lot.ended_at = timezone.now()
             lot.save()
+            if ended_by_user:
+                after = snapshot(lot)
+                if leader:
+                    after.update(
+                        {'ID победителя': leader.bidder_id, 'Списано очков': leader.bid_amount}
+                    )
+                record_action(
+                    ended_by_user,
+                    ActionEntry.Action.AUCTION_FINISH,
+                    lot,
+                    before=before,
+                    after=after,
+                )
 
         self.refresh_from_db()
         return True, 'Аукцион успешно завершен'
@@ -247,10 +263,14 @@ class AuctionLot(models.Model):
         Returns:
             Пара из признака успеха и сообщения; False для уже закрытого лота.
         """
+        from journals.actions import record_action, snapshot
+        from journals.models import ActionEntry
+
         with transaction.atomic():
             lot = AuctionLot.objects.select_for_update().get(pk=self.pk)
             if lot.status != 'active':
                 return False, 'Можно отменить только активный аукцион'
+            before = snapshot(lot) if cancelled_by_user else None
 
             frozen_bids = lot.bids.filter(is_frozen=True)
             for bid in frozen_bids:
@@ -278,6 +298,14 @@ class AuctionLot(models.Model):
             lot.ended_by = cancelled_by_user
             lot.ended_at = timezone.now()
             lot.save()
+            if cancelled_by_user:
+                record_action(
+                    cancelled_by_user,
+                    ActionEntry.Action.AUCTION_CANCEL,
+                    lot,
+                    before=before,
+                    after=snapshot(lot),
+                )
 
         self.refresh_from_db()
         return True, 'Аукцион отменен, все очки возвращены'

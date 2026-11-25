@@ -1,10 +1,13 @@
 """Решения по заявке: допустить до голосования, одобрить, отклонить. Кандидат получает уведомление о каждом."""
 
 from django.contrib.auth.models import Group
+from django.db import transaction
 from django.urls import reverse
 from django.utils import timezone
 
 from core.roles import GUILD_GROUP
+from journals.actions import record_action, snapshot
+from journals.models import ActionEntry
 from notifications.utils import send_notification
 
 # Какое решение из какого статуса можно принять.
@@ -20,6 +23,7 @@ def can_decide(application, decision):
     return application.status in DECISIONS.get(decision, ())
 
 
+@transaction.atomic
 def send_to_voting(application, admin_user):
     """Допустить заявку до голосования и уведомить кандидата.
 
@@ -27,6 +31,7 @@ def send_to_voting(application, admin_user):
         application: Заявка, для которой вызывающий код проверил допустимость решения.
         admin_user: Пользователь, принявший решение.
     """
+    before = snapshot(application)
     application.status = 'voting'
     application.approved_at = timezone.now()
     application.reviewed_by = admin_user
@@ -38,8 +43,16 @@ def send_to_voting(application, admin_user):
         notification_type='application',
         link=reverse('reception:application_detail', args=[application.id]),
     )
+    record_action(
+        admin_user,
+        ActionEntry.Action.APPLICATION_VOTING,
+        application,
+        before=before,
+        after=snapshot(application),
+    )
 
 
+@transaction.atomic
 def approve(application, admin_user, add_to_guild=False):
     """Одобрить заявку и при необходимости включить кандидата в гильдию.
 
@@ -48,6 +61,9 @@ def approve(application, admin_user, add_to_guild=False):
         admin_user: Пользователь, принявший решение.
         add_to_guild: Добавить кандидата в группу гильдии при True.
     """
+    before = snapshot(application)
+    if add_to_guild:
+        before['Член гильдии'] = application.user.groups.filter(name=GUILD_GROUP).exists()
     application.status = 'approved'
     application.reviewed_by = admin_user
     application.save()
@@ -63,8 +79,15 @@ def approve(application, admin_user, add_to_guild=False):
         notification_type='success',
         link=reverse('reception:my_applications'),
     )
+    after = snapshot(application)
+    if add_to_guild:
+        after['Член гильдии'] = True
+    record_action(
+        admin_user, ActionEntry.Action.APPLICATION_APPROVE, application, before=before, after=after
+    )
 
 
+@transaction.atomic
 def reject(application, admin_user, reason):
     """Отклонить заявку, сохранить причину и уведомить кандидата.
 
@@ -73,6 +96,7 @@ def reject(application, admin_user, reason):
         admin_user: Пользователь, принявший решение.
         reason: Причина отказа, показываемая кандидату.
     """
+    before = snapshot(application)
     application.status = 'rejected'
     application.admin_comment = reason
     application.reviewed_by = admin_user
@@ -83,6 +107,13 @@ def reject(application, admin_user, reason):
         message=f'Ваша заявка была отклонена. Причина: {reason}',
         notification_type='error',
         link=reverse('reception:my_applications'),
+    )
+    record_action(
+        admin_user,
+        ActionEntry.Action.APPLICATION_REJECT,
+        application,
+        before=before,
+        after=snapshot(application),
     )
 
 
