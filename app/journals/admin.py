@@ -7,11 +7,49 @@ from django.utils import timezone
 from .models import ActionEntry, ErrorEntry
 
 
+class ModuleFilter(admin.SimpleListFilter):
+    title = 'Раздел'
+    parameter_name = 'module'
+
+    def lookups(self, request, model_admin):
+        labels = (
+            model_admin.get_queryset(request)
+            .order_by('module')
+            .values_list('module', flat=True)
+            .distinct()
+        )
+        sections = {config.label: config.verbose_name for config in apps.get_app_configs()}
+        return [(label, sections.get(label, label)) for label in labels]
+
+    def queryset(self, request, queryset):
+        return queryset.filter(module=self.value()) if self.value() else queryset
+
+
+class ReviewFilter(admin.SimpleListFilter):
+    title = 'Статус разбора'
+    parameter_name = 'review'
+
+    def lookups(self, request, model_admin):
+        return [('open', 'На разборе'), ('resolved', 'Разобрана')]
+
+    def queryset(self, request, queryset):
+        if self.value() in ('open', 'resolved'):
+            return queryset.filter(resolved_at__isnull=self.value() == 'open')
+        return queryset
+
+
 class JournalAdmin(admin.ModelAdmin):
     """Открыть записи журнала только суперпользователям."""
 
     list_per_page = 30
     actions = None
+    change_form_template = 'admin/journals/change_form.html'
+
+    class Media:
+        css = {'all': ('admin/css/journals.css',)}
+
+    def changelist_view(self, request, extra_context=None):
+        return super().changelist_view(request, {'title': self.list_title, **(extra_context or {})})
 
     def has_module_permission(self, request):
         return request.user.is_superuser
@@ -31,12 +69,13 @@ class JournalAdmin(admin.ModelAdmin):
 
 @admin.register(ActionEntry)
 class ActionEntryAdmin(JournalAdmin):
-    list_display = ('created_at', 'actor_display', 'role', 'action', 'target')
-    list_filter = ('role', 'action', 'module', 'created_at')
+    list_title = 'Журнал действий'
+    list_display = ('action_summary', 'created_at', 'actor_display', 'role', 'target')
+    list_filter = ('role', 'action', ModuleFilter, 'created_at')
     search_fields = ('actor__username', '=actor_id_at_action', '=object_id')
     search_help_text = 'Ник или ID пользователя, ID объекта.'
     list_select_related = ('actor',)
-    readonly_fields = (*list_display, 'changes_display')
+    readonly_fields = ('created_at', 'actor_display', 'role', 'action', 'target', 'changes_display')
     fields = readonly_fields
 
     @admin.display(description='Пользователь', ordering='actor__username')
@@ -47,13 +86,27 @@ class ActionEntryAdmin(JournalAdmin):
             else f'#{obj.actor_id_at_action}'
         )
 
-    @admin.display(description='Объект')
-    def target(self, obj):
+    def _target_label(self, obj):
         try:
             model = apps.get_model(obj.module, obj.model_name)
         except LookupError:
             return f'{obj.module}.{obj.model_name} #{obj.object_id}'
-        label = f'{model._meta.verbose_name} #{obj.object_id}'
+        return f'{str(model._meta.verbose_name).capitalize()} #{obj.object_id}'
+
+    @admin.display(description='Действие', ordering='action')
+    def action_summary(self, obj):
+        return format_html(
+            '{}<span class="ga-journal-row-meta">{} · {}<br>{}<br>{}</span>',
+            obj.get_action_display(),
+            self.actor_display(obj),
+            obj.get_role_display(),
+            self._target_label(obj),
+            timezone.localtime(obj.created_at).strftime('%d.%m.%Y %H:%M'),
+        )
+
+    @admin.display(description='Объект')
+    def target(self, obj):
+        label = self._target_label(obj)
         if obj.action in (ActionEntry.Action.DELETE, ActionEntry.Action.TS_UNLINK):
             return label
         try:
@@ -88,8 +141,9 @@ class ActionEntryAdmin(JournalAdmin):
 
 @admin.register(ErrorEntry)
 class ErrorEntryAdmin(JournalAdmin):
-    list_display = ('issue', 'source', 'location', 'last_seen', 'occurrences', 'resolved')
-    list_filter = ('source', ('resolved_at', admin.EmptyFieldListFilter), 'last_seen')
+    list_title = 'Журнал ошибок'
+    list_display = ('issue_summary', 'source', 'location', 'last_seen', 'occurrences', 'resolved')
+    list_filter = ('source', ReviewFilter, 'last_seen')
     search_fields = ('location',)
     list_select_related = ('resolved_by',)
     readonly_fields = (
@@ -105,9 +159,23 @@ class ErrorEntryAdmin(JournalAdmin):
     fields = readonly_fields
     actions = ('mark_resolved', 'reopen')
 
-    @admin.display(description='Разобрана', boolean=True, ordering='resolved_at')
+    @admin.display(description='Статус', ordering='resolved_at')
     def resolved(self, obj):
-        return obj.resolved_at is not None
+        if obj.resolved_at:
+            return format_html('<span class="ga-pill ga-pill-approved">{}</span>', 'Разобрана')
+        return format_html('<span class="ga-pill ga-pill-pending">{}</span>', 'На разборе')
+
+    @admin.display(description='Ошибка', ordering='issue')
+    def issue_summary(self, obj):
+        return format_html(
+            '{}<span class="ga-journal-row-meta">{} · {}<br>{}<br>{} · Случаев: {}</span>',
+            obj.get_issue_display(),
+            obj.get_source_display(),
+            self.resolved(obj),
+            obj.location or '—',
+            timezone.localtime(obj.last_seen).strftime('%d.%m.%Y %H:%M'),
+            obj.occurrences,
+        )
 
     @admin.action(permissions=['view'], description='Отметить разобранными')
     def mark_resolved(self, request, queryset):
