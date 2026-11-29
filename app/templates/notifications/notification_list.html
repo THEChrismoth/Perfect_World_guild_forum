@@ -9,18 +9,19 @@
 <div class="notifications-page">
     <div class="notifications-page-header">
         <h1>🔔 Все уведомления</h1>
-        {% if notifications %}
         <div class="notifications-page-actions">
-            <form method="post" action="{% url 'notifications:mark_all_as_read' %}">
-                {% csrf_token %}
-                <button type="submit" class="ui-btn ui-btn-secondary ui-btn-sm">Все прочитаны</button>
-            </form>
-            <form method="post" action="{% url 'notifications:delete_all' %}" data-notification-delete="all">
-                {% csrf_token %}
-                <button type="submit" class="ui-btn ui-btn-danger ui-btn-sm">Удалить все</button>
-            </form>
+            <a class="ui-btn ui-btn-secondary ui-btn-sm" href="{% url 'notifications:push_settings' %}">Пуш-уведомления</a>
+            {% if notifications %}
+                <form method="post" action="{% url 'notifications:mark_all_as_read' %}">
+                    {% csrf_token %}
+                    <button type="submit" class="ui-btn ui-btn-secondary ui-btn-sm">Все прочитаны</button>
+                </form>
+                <form method="post" action="{% url 'notifications:delete_all' %}" data-notification-delete="all">
+                    {% csrf_token %}
+                    <button type="submit" class="ui-btn ui-btn-danger ui-btn-sm">Удалить все</button>
+                </form>
+            {% endif %}
         </div>
-        {% endif %}
     </div>
 
     <div class="notifications-list-page">

@@ -6,9 +6,11 @@ from django.conf import settings
 from django.conf.urls.static import static
 from django.views.static import serve
 from core.home import home
+from notifications.push_views import push_worker
 
 urlpatterns = [
     path('admin/', admin.site.urls),
+    path('sw.js', push_worker, name='push_worker'),
     path('', home, name='home'),
     path('', include('forum.urls')),
     path('koslist/', include('koslist.urls')),

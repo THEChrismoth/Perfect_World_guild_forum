@@ -1,10 +1,12 @@
 from django.urls import path
-from . import views
+from . import push_views, views
 
 app_name = 'notifications'
 
 urlpatterns = [
     path('', views.notification_list, name='notification_list'),
+    path('push/', push_views.push_settings, name='push_settings'),
+    path('push/subscription/', push_views.push_subscription, name='push_subscription'),
     path('<int:notification_id>/', views.notification_detail, name='notification_detail'),
     path('<int:notification_id>/read/', views.mark_as_read, name='mark_as_read'),
     path('read-all/', views.mark_all_as_read_view, name='mark_all_as_read'),

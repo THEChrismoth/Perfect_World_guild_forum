@@ -32,6 +32,7 @@
     {% else %}
         <link rel="icon" type="image/x-icon" href="{% static 'favicon.ico' %}">
     {% endif %}
+    {% include 'includes/web_app_head.html' %}
     {% block extra_css %}{% endblock %}
 </head>
 <body>
@@ -89,12 +90,13 @@
                                 {% for notification in notifications %}
                                     {% include 'notifications/card.html' %}
                                 {% endfor %}
-                                <div class="notifications-footer">
-                                    <a href="{% url 'notifications:notification_list' %}">Все уведомления →</a>
-                                </div>
                             {% else %}
                                 <div class="no-notifications">Нет уведомлений</div>
                             {% endif %}
+                        </div>
+                        <div class="notifications-footer">
+                            <a href="{% url 'notifications:push_settings' %}">Пуш-уведомления</a>
+                            <a href="{% url 'notifications:notification_list' %}">Все уведомления →</a>
                         </div>
                     </div>
                 </div>

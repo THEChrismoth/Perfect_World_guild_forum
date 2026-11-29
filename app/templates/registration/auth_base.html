@@ -24,6 +24,7 @@
     {% else %}
         <link rel="icon" type="image/x-icon" href="{% static 'favicon.ico' %}">
     {% endif %}
+    {% include 'includes/web_app_head.html' %}
 </head>
 {# Каркас страниц входа и регистрации. Сайт закрыт для гостей, поэтому шапки с меню здесь нет. #}
 <body class="auth-page">
