@@ -129,6 +129,29 @@ def site_domains():
     return [d.strip() for d in read_env().get('DOMAIN', '').split(',') if d.strip()]
 
 
+def ensure_push_defaults():
+    """Дополнить существующий .env настройками Web Push из установленной версии."""
+    template = (ROOT / '.env.example').read_bytes()
+    # При переходе на прежний релиз используем только параметры его шаблона.
+    defaults = dict(
+        re.findall(rb'^(WEB_PUSH_(?:ENABLED|SUBJECT))=([^\r\n]*)', template, re.MULTILINE)
+    )
+    if not defaults:
+        return False
+    original = ENV_FILE.read_bytes()
+    defined = set(re.findall(rb'^[ \t]*(?:export[ \t]+)?(\w+)[ \t]*=', original, re.MULTILINE))
+    missing = [key + b'=' + value for key, value in defaults.items() if key not in defined]
+    if not missing:
+        return False
+    newline = b'\r\n' if b'\r\n' in original else b'\n'
+    addition = b'' if not original or original.endswith(b'\n') else newline
+    addition += newline.join(missing) + newline
+    with ENV_FILE.open('ab') as config:
+        config.write(addition)
+    info('Добавлены настройки Web Push в .env')
+    return True
+
+
 def docker_ready():
     """Проверить, что установлены Docker и docker compose."""
     return (
@@ -179,9 +202,14 @@ def ts_address():
 
 
 def cmd_start(args):
-    """Запустить сайт или применяет изменения .env."""
-    info('Запускаю сайт')
-    compose('up', '-d')
+    """Запустить сайт с текущими настройками и при необходимости пересобрать образы."""
+    ensure_push_defaults()
+    if args.build:
+        info('Собираю и запускаю сайт из текущих файлов')
+        compose('up', '-d', '--build')
+    else:
+        info('Запускаю сайт')
+        compose('up', '-d')
 
 
 def cmd_stop(args):
@@ -252,7 +280,8 @@ def cmd_update(args):
                 )
 
     after = head()
-    if before == after and not args.force:
+    settings_added = ensure_push_defaults()
+    if before == after and not args.force and not settings_added:
         info(
             f'Установлена последняя версия ({version_string()}). Пересобрать всё равно: guild update --force'
         )
@@ -769,8 +798,7 @@ def site_responds(domain):
 def setup_existing(args):
     """Обработать установку на уже настроенном сайте без перегенерации параметров."""
     print(f'{BOLD}Сайт уже установлен{RESET} в {ROOT}, версия {version_string()}.')
-    print('Настройки (.env) не меняются: пароль базы применяется только при первом запуске,')
-    print('новый пароль отрезал бы сайт от базы.\n')
+    print('Обновление сохраняет заданные параметры и добавляет в .env недостающие.\n')
     if not sys.stdin.isatty():
         cmd_info(args)
         return
@@ -874,6 +902,7 @@ def finish_setup(state):
     )
     resume = 'Исправьте причину и продолжите установку: sudo guild setup'
 
+    ensure_push_defaults()
     info('Собираю и запускаю сайт — первый запуск занимает несколько минут')
     # Повторяем: на свежем сервере скачивание образов может сорваться из-за секундного сбоя сети.
     for attempt in range(3):
@@ -1000,10 +1029,15 @@ def build_parser():
         sub.set_defaults(handler=handler)
         return sub
 
-    add('start', cmd_start, 'запустить сайт (или применить изменения .env)')
+    add('start', cmd_start, 'запустить сайт или применить изменения .env').add_argument(
+        '--build', action='store_true', help='пересобрать образы из текущих файлов перед запуском'
+    )
     add('stop', cmd_stop, 'остановить сайт')
     add('restart', cmd_restart, 'перезапустить всё или выбранные сервисы').add_argument(
-        'services', nargs='*', metavar='сервис', help='web, scheduler, caddy, db, teamspeak, tsbot'
+        'services',
+        nargs='*',
+        metavar='сервис',
+        help='web, scheduler, push, caddy, db, teamspeak, tsbot',
     )
     add('status', cmd_status, 'что запущено', aliases=['ps'])
     add('info', cmd_info, 'адреса сайта и TeamSpeak, ключ TeamSpeak')

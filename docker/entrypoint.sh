@@ -10,6 +10,9 @@ fi
 echo "Применяю миграции..."
 python manage.py migrate --noinput
 python manage.py init_messages_key
+if [ "$WEB_PUSH_ENABLED" = "True" ]; then
+    python manage.py init_push_key || echo "Web Push не настроен: проверьте контакт VAPID и файл ключа."
+fi
 
 echo "Собираю статику..."
 python manage.py collectstatic --noinput
