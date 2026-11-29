@@ -3,7 +3,7 @@ from django.utils import timezone
 from django.db import transaction
 from journals.actions import record_action
 from journals.models import ActionEntry
-from notifications.utils import VOTE_BUTTON, build_message_html
+from notifications.utils import VOTE_BUTTON, build_message_html, save_notification_batch
 from notifications.models import Notification
 from .models import EventNotification, EventRosterEntry, Party
 
@@ -83,7 +83,7 @@ def send_event_notification(notification_id, *, actor=None):
 📅 Дата: {weekday}, {event_date_str}
 🎯 Ивент: {event_type.icon} {event_type.name}"""
 
-    Notification.objects.bulk_create(
+    save_notification_batch(
         [
             Notification(
                 user=user,

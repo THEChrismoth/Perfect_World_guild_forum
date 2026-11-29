@@ -23,6 +23,7 @@ _SOURCES = {
     'teamspeak_task': 'teamspeak',
     'scheduler_tick': 'scheduler',
     'scheduler_auction': 'scheduler',
+    'web_push_delivery': 'web_push',
 }
 
 

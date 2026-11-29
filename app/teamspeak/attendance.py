@@ -147,7 +147,7 @@ def finalize(notification_id, now=None):
     """
     from auction.models import PointsTransaction
     from events.models import EventNotification
-    from notifications.utils import send_notification
+    from notifications.utils import prepare_notification, save_notification_batch
 
     now = now or timezone.now()
     with transaction.atomic():
@@ -184,6 +184,7 @@ def finalize(notification_id, now=None):
             candidates = invited
         absent = [u for u in candidates if u.pk not in present_ids]
 
+        notifications = []
         if event_type.points_present:
             for user in User.objects.filter(pk__in=present_ids).select_related('profile'):
                 user.profile.add_points(event_type.points_present)
@@ -193,11 +194,13 @@ def finalize(notification_id, now=None):
                     transaction_type='credit',
                     description=f'Участие в ивенте: {title}'[:255],
                 )
-                send_notification(
-                    user,
-                    '⭐ Очки за ивент',
-                    f'+{event_type.points_present} очков активности за участие: {title}',
-                    notification_type='success',
+                notifications.append(
+                    prepare_notification(
+                        user,
+                        '⭐ Очки за ивент',
+                        f'+{event_type.points_present} очков активности за участие: {title}',
+                        notification_type='success',
+                    )
                 )
 
         if event_type.points_absent:
@@ -212,13 +215,16 @@ def finalize(notification_id, now=None):
                     transaction_type='debit',
                     description=f'Отсутствие на ивенте: {title}'[:255],
                 )
-                send_notification(
-                    user,
-                    '⚠️ Пропуск ивента',
-                    f'−{penalty} очков активности за отсутствие: {title}',
-                    notification_type='warning',
+                notifications.append(
+                    prepare_notification(
+                        user,
+                        '⚠️ Пропуск ивента',
+                        f'−{penalty} очков активности за отсутствие: {title}',
+                        notification_type='warning',
+                    )
                 )
 
+        save_notification_batch(notifications)
         notification.points_processed_at = now
         notification.save(update_fields=['points_processed_at'])
 

@@ -1,6 +1,10 @@
+import uuid
+
+from django.conf import settings
 from django.db import models
 from django.contrib.auth.models import User, Group
 from django.urls import reverse
+from django.utils import timezone
 
 
 class Notification(models.Model):
@@ -55,3 +59,31 @@ class Notification(models.Model):
             'system': '⚙️',
         }
         return icons.get(self.notification_type, '🔔')
+
+
+class PushSubscription(models.Model):
+    """Связать браузерную подписку с учётной записью."""
+
+    user = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name='push_subscriptions'
+    )
+    endpoint = models.URLField(max_length=2048)
+    endpoint_hash = models.CharField(max_length=64, unique=True)
+    p256dh = models.CharField(max_length=87)
+    auth = models.CharField(max_length=22)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+
+class PushDelivery(models.Model):
+    """Хранить ожидающий сигнал о новых уведомлениях для одного устройства."""
+
+    subscription = models.OneToOneField(
+        PushSubscription, on_delete=models.CASCADE, related_name='pending_delivery'
+    )
+    generation = models.UUIDField(default=uuid.uuid4)
+    expires_at = models.DateTimeField(db_index=True)
+    available_at = models.DateTimeField(db_index=True)
+    leased_until = models.DateTimeField(default=timezone.now)
+    lease_token = models.UUIDField(null=True)
+    attempts = models.PositiveSmallIntegerField(default=0)

@@ -1,8 +1,10 @@
 from .models import Notification
 from django.contrib.auth.models import User, Group
-from django.db import models
+from django.db import transaction
 from django.utils.html import escape, format_html
 from django.utils.safestring import mark_safe
+
+from .push_queue import enqueue_push_for_users
 
 
 DEFAULT_BUTTON = 'Подробнее →'
@@ -27,6 +29,20 @@ def build_message_html(message, link=None, button=DEFAULT_BUTTON):
     return mark_safe(message_html)
 
 
+def prepare_notification(
+    user, title, message, notification_type='info', link=None, button=DEFAULT_BUTTON
+):
+    """Подготовить уведомление для одиночного или пакетного сохранения."""
+    return Notification(
+        user=user,
+        title=title,
+        message=build_message_html(message, link, button),
+        notification_type=notification_type,
+        link=link,
+    )
+
+
+@transaction.atomic
 def send_notification(
     user, title, message, notification_type='info', link=None, button=DEFAULT_BUTTON
 ):
@@ -55,14 +71,18 @@ def send_notification(
         except User.DoesNotExist:
             return None
 
-    notification = Notification.objects.create(
-        user=user,
-        title=title,
-        message=build_message_html(message, link, button),
-        notification_type=notification_type,
-        link=link,
-    )
+    notification = prepare_notification(user, title, message, notification_type, link, button)
+    notification.save(force_insert=True)
+    enqueue_push_for_users([notification.user_id])
     return notification
+
+
+def save_notification_batch(notifications):
+    """Сохранить список уведомлений и поставить пуши в той же транзакции."""
+    if notifications:
+        with transaction.atomic():
+            Notification.objects.bulk_create(notifications)
+            enqueue_push_for_users(notification.user_id for notification in notifications)
 
 
 def send_notification_to_group(group_name, title, message, notification_type='info', link=None):
@@ -83,7 +103,7 @@ def send_notification_to_group(group_name, title, message, notification_type='in
                     link=link,
                 )
             )
-        Notification.objects.bulk_create(notifications)
+        save_notification_batch(notifications)
         return len(notifications)
     except Group.DoesNotExist:
         return 0
@@ -105,7 +125,7 @@ def send_notification_to_all(title, message, notification_type='info', link=None
                 link=link,
             )
         )
-    Notification.objects.bulk_create(notifications)
+    save_notification_batch(notifications)
     return len(notifications)
 
 
@@ -129,7 +149,7 @@ def send_notification_to_admins(title, message, notification_type='info', link=N
                 link=link,
             )
         )
-    Notification.objects.bulk_create(notifications)
+    save_notification_batch(notifications)
     return len(notifications)
 
 

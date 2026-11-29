@@ -211,6 +211,11 @@ if DEMO_MODE:
         }
     }
 
+# Web Push настраивается отдельно для каждой установки. В демо подписки выключены.
+PUSH_ENABLED = os.getenv('WEB_PUSH_ENABLED', 'False') == 'True'
+PUSH_SUBJECT = os.getenv('WEB_PUSH_SUBJECT', '').strip()
+PUSH_KEY_FILE = os.getenv('WEB_PUSH_KEY_FILE') or ROOT_DIR / 'secrets' / 'vapid.key'
+
 # Почта (SMTP), подтверждение email и капча настраиваются в админ-панели: Настройки сайта.
 # Письма сайта отправляет core.mail; пока почта не настроена, они печатаются в консоль.
 EMAIL_BACKEND = 'django.core.mail.backends.console.EmailBackend'

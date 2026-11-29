@@ -6,7 +6,7 @@ from django.utils import timezone
 from django.urls import reverse
 from django.core.validators import MinValueValidator
 from uuslug import uuslug
-from notifications.utils import send_notification
+from notifications.utils import prepare_notification, save_notification_batch
 
 # Ставка, сделанная меньше чем за это время до конца, продлевает торги на столько же...
 ANTI_SNIPE = timedelta(minutes=5)
@@ -153,6 +153,7 @@ class AuctionLot(models.Model):
             if lot.status != 'active':
                 return False, 'Аукцион уже завершен или отменен'
             before = snapshot(lot) if ended_by_user else None
+            notifications = []
 
             leader = None
             if force_winner_id:
@@ -194,12 +195,14 @@ class AuctionLot(models.Model):
                     description=f'Выигрыш в аукционе: {lot.name}',
                 )
 
-                send_notification(
-                    user=leader.bidder,
-                    title='🏆 ВЫ ВЫИГРАЛИ АУКЦИОН!',
-                    message=f'Поздравляем! Вы выиграли лот "{lot.name}" со ставкой {leader.bid_amount} ⭐\n\nОчки списаны с вашего баланса.',
-                    notification_type='auction_win',
-                    link=reverse('auction:lot_detail', args=[lot.slug]),
+                notifications.append(
+                    prepare_notification(
+                        user=leader.bidder,
+                        title='🏆 ВЫ ВЫИГРАЛИ АУКЦИОН!',
+                        message=f'Поздравляем! Вы выиграли лот "{lot.name}" со ставкой {leader.bid_amount} ⭐\n\nОчки списаны с вашего баланса.',
+                        notification_type='auction_win',
+                        link=reverse('auction:lot_detail', args=[lot.slug]),
+                    )
                 )
 
                 # Все остальные замороженные ставки размораживаем.
@@ -217,22 +220,27 @@ class AuctionLot(models.Model):
                         description=f'Возврат замороженных очков после завершения аукциона: {lot.name}',
                     )
 
-                    send_notification(
-                        user=bid.bidder,
-                        title='❌ Аукцион завершен',
-                        message=f'Аукцион "{lot.name}" завершен. Ваша ставка {bid.bid_amount} ⭐ была перебита. Очки разморожены.',
-                        notification_type='auction_lost',
-                        link=reverse('auction:lot_detail', args=[lot.slug]),
+                    notifications.append(
+                        prepare_notification(
+                            user=bid.bidder,
+                            title='❌ Аукцион завершен',
+                            message=f'Аукцион "{lot.name}" завершен. Ваша ставка {bid.bid_amount} ⭐ была перебита. Очки разморожены.',
+                            notification_type='auction_lost',
+                            link=reverse('auction:lot_detail', args=[lot.slug]),
+                        )
                     )
             elif ended_by_user:
-                send_notification(
-                    user=ended_by_user,
-                    title='ℹ️ Аукцион завершен без победителя',
-                    message=f'Аукцион "{lot.name}" завершен. Не было сделано ни одной ставки.',
-                    notification_type='auction_info',
-                    link=reverse('auction:lot_detail', args=[lot.slug]),
+                notifications.append(
+                    prepare_notification(
+                        user=ended_by_user,
+                        title='ℹ️ Аукцион завершен без победителя',
+                        message=f'Аукцион "{lot.name}" завершен. Не было сделано ни одной ставки.',
+                        notification_type='auction_info',
+                        link=reverse('auction:lot_detail', args=[lot.slug]),
+                    )
                 )
 
+            save_notification_batch(notifications)
             lot.status = 'ended'
             lot.ended_by = ended_by_user
             lot.ended_at = timezone.now()
@@ -272,6 +280,7 @@ class AuctionLot(models.Model):
                 return False, 'Можно отменить только активный аукцион'
             before = snapshot(lot) if cancelled_by_user else None
 
+            notifications = []
             frozen_bids = lot.bids.filter(is_frozen=True)
             for bid in frozen_bids:
                 bid.is_frozen = False
@@ -286,14 +295,17 @@ class AuctionLot(models.Model):
                     description=f'Возврат очков при отмене аукциона: {lot.name}',
                 )
 
-                send_notification(
-                    user=bid.bidder,
-                    title='⚠️ Аукцион отменен',
-                    message=f'Аукцион "{lot.name}" был отменен администратором. Ваша ставка {bid.bid_amount} ⭐ разморожена.',
-                    notification_type='auction_cancelled',
-                    link=reverse('auction:lot_detail', args=[lot.slug]),
+                notifications.append(
+                    prepare_notification(
+                        user=bid.bidder,
+                        title='⚠️ Аукцион отменен',
+                        message=f'Аукцион "{lot.name}" был отменен администратором. Ваша ставка {bid.bid_amount} ⭐ разморожена.',
+                        notification_type='auction_cancelled',
+                        link=reverse('auction:lot_detail', args=[lot.slug]),
+                    )
                 )
 
+            save_notification_batch(notifications)
             lot.status = 'cancelled'
             lot.ended_by = cancelled_by_user
             lot.ended_at = timezone.now()

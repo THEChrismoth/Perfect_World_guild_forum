@@ -68,6 +68,7 @@ class ErrorEntry(models.Model):
         BACKUP = 'backup', 'Резервные копии'
         TEAMSPEAK = 'teamspeak', 'TeamSpeak'
         SCHEDULER = 'scheduler', 'Планировщик'
+        WEB_PUSH = 'web_push', 'Пуш-уведомления'
 
     class Issue(models.TextChoices):
         HTTP = 'http', 'Сайт вернул ошибку сервера'
@@ -80,6 +81,7 @@ class ErrorEntry(models.Model):
         TEAMSPEAK_TASK = 'teamspeak_task', 'Бот TeamSpeak не выполнил задачу'
         SCHEDULER_TICK = 'scheduler_tick', 'Ошибка цикла планировщика'
         SCHEDULER_AUCTION = 'scheduler_auction', 'Ошибка автоматического завершения торгов'
+        WEB_PUSH_DELIVERY = 'web_push_delivery', 'Не удалось доставить пуш-уведомление'
 
     source = models.CharField('Источник', max_length=16, choices=Source.choices)
     issue = models.CharField('Ошибка', max_length=24, choices=Issue.choices)
