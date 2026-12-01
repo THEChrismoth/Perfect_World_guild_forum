@@ -1,0 +1,61 @@
+{% extends 'base.html' %}
+{% load static ga_admin %}
+
+{% block title %}Поиск команды на арену — {{ site_settings.site_name }}{% endblock %}
+{% block extra_css %}
+    <link rel="stylesheet" href="{% static 'profiles/css/profile.css' %}">
+{% endblock %}
+
+{% block content %}
+<header class="ui-page-head">
+    <div>
+        <h1 class="ui-page-title">Поиск команды на арену</h1>
+        <p class="ui-page-sub">Соклановцы, которые ищут напарников.</p>
+    </div>
+    <a class="ui-btn ui-btn-secondary" href="{% url 'profile_view' request.user.username %}#arena">{% ga_icon 'pencil' %}Мой поиск</a>
+</header>
+
+{% if page %}
+<div class="arena-grid">
+    {% for player in page %}
+    <article class="ui-card arena-player">
+        <header class="arena-player-head">
+            <span class="arena-icon" aria-hidden="true">
+                {% if player.profile.get_icon_url %}<img src="{{ player.profile.get_icon_url }}" alt="">{% else %}{% ga_icon 'users' %}{% endif %}
+            </span>
+            <div>
+                <h2 class="ui-card-title"><a href="{% url 'profile_view' player.username %}">{{ player.username }}</a></h2>
+                <span class="ui-help">{{ player.profile.get_player_class_display|default:'Класс не указан' }}</span>
+            </div>
+        </header>
+        {% with gear=player.arena_sets.0 %}
+            {% if gear and not gear.is_empty %}
+                <div class="pf-group">
+                    <h3 class="pf-group-title">{{ gear.get_kind_display }}</h3>
+                    <dl>{% include 'profiles/includes/stats_rows.html' %}</dl>
+                </div>
+            {% else %}
+                <p class="pf-empty">Характеристики основного сета пока не заполнены.</p>
+            {% endif %}
+        {% endwith %}
+        {% if player.pk != request.user.pk %}
+            <a class="ui-btn ui-btn-secondary ui-btn-sm arena-contact" href="{% url 'messaging:compose' player.pk %}" aria-label="Написать игроку {{ player.username }}">{% ga_icon 'message' %}Написать</a>
+        {% endif %}
+    </article>
+    {% endfor %}
+</div>
+{% if page.has_other_pages %}
+<nav class="ui-page-actions arena-pages" aria-label="Страницы игроков">
+    {% if page.has_previous %}<a class="ui-btn ui-btn-secondary" href="?page={{ page.previous_page_number }}">← Назад</a>{% endif %}
+    <span>{{ page.number }} / {{ page.paginator.num_pages }}</span>
+    {% if page.has_next %}<a class="ui-btn ui-btn-secondary" href="?page={{ page.next_page_number }}">Далее →</a>{% endif %}
+</nav>
+{% endif %}
+{% else %}
+<section class="ui-card ui-empty">
+    <span class="ui-empty-icon">{% ga_icon 'users' %}</span>
+    <h2 class="ui-empty-title">Пока никто не ищет команду</h2>
+    <p class="ui-empty-text">Поставьте отметку в своём профиле, чтобы соклановцы могли вам написать.</p>
+</section>
+{% endif %}
+{% endblock %}

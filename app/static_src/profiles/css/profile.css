@@ -89,6 +89,83 @@
     vertical-align: 0.12em;
 }
 
+/* ---------- Поиск команды на арену ---------- */
+#arena {
+    scroll-margin-top: 80px;
+}
+
+.arena-preference,
+.arena-preference label,
+.arena-player-head {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+}
+
+.arena-preference {
+    flex-wrap: wrap;
+    justify-content: space-between;
+}
+
+.arena-preference label {
+    min-height: 40px;
+    cursor: pointer;
+}
+
+.arena-preference input {
+    width: 18px;
+    height: 18px;
+    accent-color: var(--accent);
+}
+
+.arena-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(min(100%, 19rem), 1fr));
+    gap: 16px;
+}
+
+.arena-player {
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+}
+
+.arena-player-head a {
+    color: inherit;
+    text-decoration: none;
+    overflow-wrap: anywhere;
+}
+
+.arena-player-head a:hover {
+    color: var(--accent-light);
+    text-decoration: underline;
+}
+
+.arena-icon {
+    display: grid;
+    place-items: center;
+    flex: 0 0 42px;
+    height: 42px;
+    border-radius: var(--radius-sm);
+    background: var(--hover);
+    color: var(--accent-light);
+}
+
+.arena-icon img {
+    width: 30px;
+    height: 30px;
+}
+
+.arena-contact {
+    align-self: flex-start;
+    margin-top: auto;
+}
+
+.arena-pages {
+    align-items: center;
+    margin-top: 16px;
+}
+
 /* ---------- Характеристики ---------- */
 .pf-stats-card {
     margin-bottom: 16px;

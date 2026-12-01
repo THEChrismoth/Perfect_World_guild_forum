@@ -48,6 +48,13 @@ def build_site_nav(request):
         guild_items += [
             _item('Ивенты', 'swords', reverse('events:event_index'), 'events', current),
             _item('Замесы', 'zap', reverse('skirmishes:index'), 'skirmishes', current),
+            _item(
+                'Поиск команды',
+                'users',
+                reverse('arena_list'),
+                'arena_list',
+                match.url_name if match else '',
+            ),
             _item('Аукцион', 'gavel', reverse('auction:auction_index'), 'auction', current),
         ]
         if settings.DEMO_MODE:

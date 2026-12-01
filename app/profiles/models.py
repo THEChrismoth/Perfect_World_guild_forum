@@ -70,6 +70,7 @@ class Profile(models.Model):
 
     user = models.OneToOneField(User, on_delete=models.CASCADE, related_name='profile')
     avatar = models.ImageField('Аватар', upload_to='avatars/', blank=True, null=True)
+    looking_for_arena = models.BooleanField('Ищу команду на арену', default=False)
     ts3_id = models.CharField('TS3 ID', max_length=100, blank=True, null=True)
     player_class = models.CharField(
         'Класс персонажа', max_length=20, choices=CLASS_CHOICES, blank=True, null=True
