@@ -189,6 +189,9 @@ class DemoSeedTests(TestCase):
         self.client.post(reverse('demo:login', args=['member']))
         guest = User.objects.get(pk=self.client.session['_auth_user_id'])
         self.assertGreater(guest.profile.activity_points, 100)
+        arena = self.client.get(reverse('arena_list'))
+        self.assertEqual(len(arena.context['page']), 3)
+        self.assertFalse(guest.profile.looking_for_arena)
         self.assertTrue(
             Notification.objects.filter(user=guest, link__startswith='/events/vote/').exists()
         )

@@ -23,6 +23,7 @@ from events.models import Event, EventAttendance, EventNotification, EventType, 
 from events.utils import send_event_notification
 from forum.models import Category, Post, SubCategory, Topic
 from koslist.models import Guild, Player
+from profiles.models import Profile
 from reception.models import Application, ApplicationVote
 from teamspeak.attendance import finalize
 from teamspeak.models import GUILD_GROUP, EventPresence, TsLink
@@ -128,6 +129,7 @@ class Command(BaseCommand):
             self.create_auction()
             self.create_reception()
             self.create_koslist()
+            Profile.objects.filter(user__in=self.members[2:5]).update(looking_for_arena=True)
             from demo.private_messages import welcome
 
             for member in self.members + self.applicants:
