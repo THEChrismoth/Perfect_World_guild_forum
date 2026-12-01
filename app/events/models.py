@@ -195,6 +195,9 @@ class EventNotification(models.Model):
     points_processed_at = models.DateTimeField(
         'Очки начислены', null=True, blank=True, editable=False
     )
+    final_min_minutes = models.PositiveIntegerField(
+        'Минимум минут при подведении итогов', null=True, editable=False
+    )
     subject = models.CharField('Тема', max_length=200, blank=True)
     message = models.TextField('Сообщение', blank=True)
 
@@ -227,6 +230,13 @@ class EventNotification(models.Model):
         if not self.subject:
             self.subject = f'{self.event_type.name} · {self.event_date:%d.%m.%Y}'
         super().save(*args, **kwargs)
+
+    @property
+    def presence_threshold(self):
+        """Вернуть порог зачёта, действовавший при подведении итогов."""
+        if self.final_min_minutes is not None:
+            return self.final_min_minutes
+        return self.event_type.min_presence_minutes
 
     @property
     def response_open(self):

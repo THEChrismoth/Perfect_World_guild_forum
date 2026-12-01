@@ -226,7 +226,8 @@ def finalize(notification_id, now=None):
 
         save_notification_batch(notifications)
         notification.points_processed_at = now
-        notification.save(update_fields=['points_processed_at'])
+        notification.final_min_minutes = event_type.min_presence_minutes
+        notification.save(update_fields=['points_processed_at', 'final_min_minutes'])
 
     logger.info(
         'Ивент %s: участников %s, пропусков %s', notification, len(present_ids), len(absent)

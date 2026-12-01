@@ -2,23 +2,12 @@ from django.shortcuts import render, get_object_or_404, redirect
 from django.contrib.auth.decorators import login_required
 from django.contrib import messages
 from django.core.exceptions import PermissionDenied, ValidationError
-from django.http import Http404
 from django.db import IntegrityError, transaction
 from django.utils import timezone
 from django.views.decorators.http import require_POST
 from core.roles import guild_member_required
 from .models import EventType, Event, Party, EventNotification, EventAttendance
-from .utils import get_attendance_stats, get_presence_report
-
-
-def _visible_invitations(user):
-    """Вернуть даты, доступные игроку или управляющему ивентами."""
-    dates = EventNotification.objects.select_related('event_type')
-    if any(
-        user.has_perm(f'events.{action}_eventnotification') for action in ('view', 'change', 'add')
-    ):
-        return dates
-    return dates.filter(sent_at__isnull=False, sent_to_users=user)
+from .utils import get_attendance_stats, get_presence_report, visible_invitations
 
 
 def _party_cards(event):
@@ -95,7 +84,7 @@ def event_index(request):
             }
         )
     upcoming = (
-        _visible_invitations(request.user)
+        visible_invitations(request.user)
         .filter(event_date__gte=timezone.localdate(), event_type__is_active=True)
         .order_by('event_date', 'start_time')[:6]
     )
@@ -114,7 +103,7 @@ def event_detail(request, event_type_slug):
     from django.core.paginator import Paginator
 
     dates = (
-        _visible_invitations(request.user)
+        visible_invitations(request.user)
         .filter(event_type=event_type)
         .order_by('-event_date', '-pk')
     )
@@ -268,19 +257,7 @@ def party_edit(request, party_id):
 
 def _get_invitation(request, notification_id):
     """Открыть приглашение получателю или пользователю с правом просмотра."""
-    notification = get_object_or_404(
-        EventNotification.objects.select_related('event_type'), pk=notification_id
-    )
-    manager = any(
-        request.user.has_perm(f'events.{action}_eventnotification')
-        for action in ('view', 'change', 'add')
-    )
-    if not manager and (
-        not notification.sent_at
-        or not notification.sent_to_users.filter(pk=request.user.pk).exists()
-    ):
-        raise Http404
-    return notification
+    return get_object_or_404(visible_invitations(request.user), pk=notification_id)
 
 
 @login_required

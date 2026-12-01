@@ -8,6 +8,16 @@ from notifications.models import Notification
 from .models import EventNotification, EventRosterEntry, Party
 
 
+def visible_invitations(user):
+    """Вернуть даты, доступные игроку или управляющему ивентами."""
+    dates = EventNotification.objects.select_related('event_type')
+    if any(
+        user.has_perm(f'events.{action}_eventnotification') for action in ('view', 'change', 'add')
+    ):
+        return dates
+    return dates.filter(sent_at__isnull=False, sent_to_users=user)
+
+
 def get_recipient_users(notification):
     """Выбрать активных получателей по группам или группу гильдии по умолчанию.
 
@@ -195,12 +205,14 @@ def get_presence_report(notification):
         mark = presence.get(user.pk)
         minutes = mark.minutes if mark else 0
         slot = slots.get(user.pk)
-        present = bool(mark) and minutes >= notification.event_type.min_presence_minutes
-        if not notification.event_type.ts_channels.strip() or not notification.start_time:
+        present = bool(mark) and minutes >= notification.presence_threshold
+        if not notification.points_processed_at and (
+            not notification.event_type.ts_channels.strip() or not notification.start_time
+        ):
             label = 'Учёт не настроен'
         elif present:
             label = 'Присутствовал'
-        elif notification.ends_at <= timezone.now():
+        elif notification.points_processed_at or notification.ends_at <= timezone.now():
             label = 'Недостаточно минут' if mark else 'Не отмечен в TeamSpeak'
         elif notification.starts_at <= timezone.now():
             label = 'Учёт идёт'

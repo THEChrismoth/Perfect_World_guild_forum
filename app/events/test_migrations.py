@@ -1,9 +1,43 @@
-from datetime import date
+from datetime import date, timedelta
 
 from django.db import connection
 from django.db.migrations.executor import MigrationExecutor
 from django.test import TransactionTestCase
 from django.utils import timezone
+
+
+class FinalAttendanceThresholdMigrationTests(TransactionTestCase):
+    def test_only_closed_dates_inherit_their_event_type_threshold(self):
+        before = [('events', '0009_event_admin_labels')]
+        after = [('events', '0010_final_attendance_threshold')]
+        executor = MigrationExecutor(connection)
+        executor.migrate(before)
+        try:
+            old = executor.loader.project_state(before).apps
+            types = old.get_model('events', 'EventType')
+            dates = old.get_model('events', 'EventNotification')
+            zero = types.objects.create(name='Без минимума', slug='zero', min_presence_minutes=0)
+            timed = types.objects.create(name='Сбор', slug='timed', min_presence_minutes=15)
+            now = timezone.now()
+            day = timezone.localdate()
+            closed = dates.objects.create(event_type=timed, event_date=day, points_processed_at=now)
+            open_date = dates.objects.create(event_type=timed, event_date=day + timedelta(days=1))
+            no_minimum = dates.objects.create(
+                event_type=zero, event_date=day, points_processed_at=now
+            )
+
+            executor = MigrationExecutor(connection)
+            executor.migrate(after)
+            migrated = executor.loader.project_state(after).apps.get_model(
+                'events', 'EventNotification'
+            )
+            thresholds = dict(migrated.objects.values_list('pk', 'final_min_minutes'))
+            self.assertEqual(thresholds[closed.pk], 15)
+            self.assertEqual(thresholds[no_minimum.pk], 0)
+            self.assertIsNone(thresholds[open_date.pk])
+        finally:
+            executor = MigrationExecutor(connection)
+            executor.migrate(executor.loader.graph.leaf_nodes())
 
 
 class PermanentRosterMigrationTests(TransactionTestCase):
