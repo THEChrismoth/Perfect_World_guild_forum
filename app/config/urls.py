@@ -6,6 +6,7 @@ from django.conf import settings
 from django.conf.urls.static import static
 from django.views.static import serve
 from core.home import home
+from core.attendance import attendance_stats
 from notifications.push_views import push_worker
 from profiles.arena import arena_list
 
@@ -17,6 +18,7 @@ urlpatterns = [
     path('koslist/', include('koslist.urls')),
     path('profiles/', include('profiles.urls')),
     path('arena/', arena_list, name='arena_list'),
+    path('attendance/', attendance_stats, name='attendance_stats'),
     path(
         'login/',
         auth_views.LoginView.as_view(

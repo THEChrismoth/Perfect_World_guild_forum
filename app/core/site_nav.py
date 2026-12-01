@@ -37,6 +37,8 @@ def build_site_nav(request):
     match = getattr(request, 'resolver_match', None)
     # Раздел — приложение, чья страница сейчас открыта: forum, events, auction, reception…
     current = match.func.__module__.split('.')[0] if match else ''
+    if match and match.url_name == 'attendance_stats':
+        current = 'attendance'
 
     member = is_guild_member(user)
     guild_items = [
@@ -48,6 +50,7 @@ def build_site_nav(request):
         guild_items += [
             _item('Ивенты', 'swords', reverse('events:event_index'), 'events', current),
             _item('Замесы', 'zap', reverse('skirmishes:index'), 'skirmishes', current),
+            _item('Посещаемость', 'activity', reverse('attendance_stats'), 'attendance', current),
             _item(
                 'Поиск команды',
                 'users',

@@ -1,0 +1,36 @@
+.attendance-summary {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 12px;
+    margin-bottom: 20px;
+}
+
+.attendance-table {
+    table-layout: fixed;
+    font-variant-numeric: tabular-nums;
+}
+
+.attendance-table th:first-child { width: 46%; }
+.attendance-table th:not(:first-child), .attendance-table td { text-align: right; }
+.attendance-table tbody th {
+    background: transparent;
+    color: var(--text-strong);
+    font: inherit;
+    text-transform: none;
+    letter-spacing: normal;
+    overflow-wrap: anywhere;
+}
+.attendance-table tbody a { color: inherit; }
+.attendance-table tbody a:hover { color: var(--accent-light); }
+.attendance-table tbody tr:last-child th { border-bottom: none; }
+.attendance-self { background: rgba(var(--accent-rgb), .07); }
+.attendance-pages { margin-top: 16px; align-items: center; }
+
+@media (max-width: 600px) {
+    .attendance-summary { grid-template-columns: 1fr 1fr; gap: 8px; }
+    .attendance-summary > :last-child { grid-column: 1 / -1; }
+    .attendance-summary > :last-child > div { display: flex; align-items: center; gap: 12px; }
+    .attendance-table th:first-child { width: 40%; }
+    .attendance-table th, .attendance-table td { padding: 10px 6px; }
+    .attendance-table thead th { font-size: 11px; letter-spacing: normal; }
+}
