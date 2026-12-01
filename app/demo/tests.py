@@ -189,6 +189,7 @@ class DemoSeedTests(TestCase):
         self.client.post(reverse('demo:login', args=['member']))
         guest = User.objects.get(pk=self.client.session['_auth_user_id'])
         self.assertGreater(guest.profile.activity_points, 100)
+        self.assertEqual(self.client.get(reverse('attendance_stats')).context['my_visits'], 2)
         arena = self.client.get(reverse('arena_list'))
         self.assertEqual(len(arena.context['page']), 3)
         self.assertFalse(guest.profile.looking_for_arena)
@@ -198,6 +199,7 @@ class DemoSeedTests(TestCase):
 
         # Главные страницы открываются под каждой ролью; ивенты и аукцион — только членам гильдии.
         members_only = [
+            reverse('attendance_stats'),
             reverse('events:event_index'),
             reverse('auction:auction_index'),
             reverse('skirmishes:index'),

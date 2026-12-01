@@ -15,7 +15,7 @@ from auction.models import PointsTransaction
 from events.models import EventAttendance, EventNotification
 from notifications.utils import VOTE_BUTTON, send_notification
 from profiles.models import MAGIC_CLASSES, GearSet
-from teamspeak.models import GUILD_GROUP
+from teamspeak.models import EventPresence, GUILD_GROUP
 
 from .accounts import ADMIN_APPS, ADMIN_GROUP, DEMO_ROLES, GUEST_GROUP
 
@@ -172,6 +172,9 @@ def _join_guild(user):
         event_type = notification.event_type
         notification.sent_to_users.add(user)
         EventAttendance.objects.create(notification=notification, user=user, status='yes')
+        EventPresence.objects.create(
+            notification=notification, user=user, minutes=notification.presence_threshold
+        )
         if event_type.points_present:
             profile.add_points(event_type.points_present)
             PointsTransaction.objects.create(
