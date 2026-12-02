@@ -10,6 +10,7 @@ from events.utils import get_presence_report
 from skirmishes.models import Participant, Skirmish
 from teamspeak.attendance import finalize
 from teamspeak.models import EventPresence
+from .models import SiteSettings
 from .roles import GUILD_GROUP
 
 
@@ -91,6 +92,20 @@ class AttendanceStatsTests(TestCase):
         self.assertEqual(event.presence_threshold, 10)
         self.assertTrue(get_presence_report(event)[0]['present'])
         self.assertEqual(self.client.get(self.url).context['my_visits'], 1)
+
+    def test_personal_statistics_only_include_the_viewer_even_on_other_pages(self):
+        self.skirmish(1)
+        admin = User.objects.create_superuser('Мастер')
+        settings = SiteSettings.load()
+        settings.statistics_visibility = SiteSettings.StatisticsVisibility.PERSONAL
+        settings.save(update_fields=['statistics_visibility'])
+        for viewer in (self.member, self.partner, admin):
+            with self.subTest(viewer=viewer):
+                self.client.force_login(viewer)
+                response = self.client.get(self.url, {'period': '30', 'page': 2, 'user': admin.pk})
+                self.assertContains(response, 'Моя статистика')
+                self.assertEqual(response.context['page'].paginator.count, 1)
+                self.assertEqual([p.pk for p in response.context['page']], [viewer.pk])
 
     def test_visibility_and_current_membership(self):
         hidden = self.event(1, invited=False)

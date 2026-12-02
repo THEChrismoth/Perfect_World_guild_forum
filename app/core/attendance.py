@@ -13,6 +13,7 @@ from django.views.decorators.http import require_safe
 from events.utils import visible_invitations
 from skirmishes.models import Participant, Skirmish
 from teamspeak.models import EventPresence
+from .models import SiteSettings
 from .roles import GUILD_GROUP, guild_member_required
 
 
@@ -66,12 +67,18 @@ def attendance_stats(request):
         .annotate(total_visits=F('event_visits') + F('skirmish_visits'))
         .order_by('-total_visits', 'username', 'pk')
     )
+    guild_visible = (
+        SiteSettings.load().statistics_visibility == SiteSettings.StatisticsVisibility.GUILD
+    )
+    if not guild_visible:
+        players = players.filter(pk=request.user.pk)
     my_visits = players.filter(pk=request.user.pk).values_list('total_visits', flat=True).first()
     return render(
         request,
         'core/attendance.html',
         {
             'period': period,
+            'guild_visible': guild_visible,
             'event_count': events.count(),
             'skirmish_count': skirmishes.count(),
             'my_visits': my_visits or 0,

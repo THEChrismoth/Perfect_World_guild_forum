@@ -1,6 +1,6 @@
 {% extends 'base.html' %}
 {% load static ga_admin %}
-{% block title %}Посещаемость — {{ site_settings.site_name }}{% endblock %}
+{% block title %}Статистика — {{ site_settings.site_name }}{% endblock %}
 {% block extra_css %}
 <link rel="stylesheet" href="{% static 'core/css/home.css' %}">
 <link rel="stylesheet" href="{% static 'core/css/attendance.css' %}">
@@ -8,7 +8,7 @@
 {% block content %}
 <header class="ui-page-head">
     <div>
-        <h1 class="ui-page-title">Посещаемость</h1>
+        <h1 class="ui-page-title">Статистика</h1>
         <p class="ui-page-sub">Итоги доступных вам ивентов и подтверждённых замесов.</p>
     </div>
     <nav class="ui-page-actions" aria-label="Период статистики">
@@ -23,7 +23,7 @@
 </div>
 {% if event_count or skirmish_count %}
 <section class="ui-card ui-card-flush">
-    <div class="ui-card-head"><h2 class="ui-card-title">Участники гильдии</h2></div>
+    <div class="ui-card-head"><h2 class="ui-card-title">{% if guild_visible %}Участники гильдии{% else %}Моя статистика{% endif %}</h2></div>
     <table class="ui-table attendance-table" aria-label="Посещения игроков за выбранный период">
         <thead><tr><th scope="col">Игрок</th><th scope="col">Ивенты</th><th scope="col">Замесы</th><th scope="col">Всего</th></tr></thead>
         <tbody>

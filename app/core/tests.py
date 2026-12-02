@@ -184,6 +184,7 @@ class SiteSettingsAdminTests(TestCase):
     FORM = {
         'site_name': 'Гильдия',
         'accent_color': 'indigo',
+        'statistics_visibility': 'guild',
         'email_port': '587',
         'email_security': 'tls',
         'email_host': '',
@@ -206,6 +207,13 @@ class SiteSettingsAdminTests(TestCase):
 
     def post(self, **fields):
         return self.client.post(self.url, {**self.FORM, **fields})
+
+    def test_statistics_visibility_can_be_changed_from_site_settings(self):
+        self.assertContains(self.client.get(self.url), 'name="statistics_visibility"')
+        for visibility in ('personal', 'guild'):
+            with self.subTest(visibility=visibility):
+                self.assertEqual(self.post(statistics_visibility=visibility).status_code, 302)
+                self.assertEqual(SiteSettings.load().statistics_visibility, visibility)
 
     def test_secrets_encrypted_and_kept_when_left_empty(self):
         self.post(

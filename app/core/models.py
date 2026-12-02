@@ -8,6 +8,10 @@ from .secrets import SECRET_PREFIX, decrypt_secret, encrypt_secret
 class SiteSettings(models.Model):
     """Настройки сайта. Хранится единственная запись (pk=1), редактируется в админ-панели."""
 
+    class StatisticsVisibility(models.TextChoices):
+        GUILD = 'guild', 'Всех участников'
+        PERSONAL = 'personal', 'Только свою'
+
     EMAIL_SECURITY_CHOICES = [
         ('tls', 'STARTTLS (обычно порт 587)'),
         ('ssl', 'SSL/TLS (обычно порт 465)'),
@@ -35,6 +39,14 @@ class SiteSettings(models.Model):
         default=DEFAULT_ACCENT,
         help_text='Цвет гильдии: его видят гости на страницах входа и все, кто не выбрал себе другой цвет '
         '(меню пользователя в шапке админ-панели → «Цвет оформления»)',
+    )
+
+    statistics_visibility = models.CharField(
+        'Чью статистику видит участник',
+        max_length=8,
+        choices=StatisticsVisibility,
+        default=StatisticsVisibility.GUILD,
+        help_text='Определяет, чьи посещения ивентов и замесов видны в разделе «Статистика».',
     )
 
     # ===== Быстрые сборы =====

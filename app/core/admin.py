@@ -104,6 +104,7 @@ class SiteSettingsAdmin(admin.ModelAdmin):
     )
     fieldsets = (
         ('Основное', {'fields': ('site_name', 'favicon', 'accent_color')}),
+        ('Статистика', {'fields': ('statistics_visibility',)}),
         (
             'Замесы',
             {

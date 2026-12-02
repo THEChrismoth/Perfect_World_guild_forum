@@ -20,6 +20,7 @@ SNAPSHOT_FIELDS = {
         'email_port',
         'email_security',
         'accent_color',
+        'statistics_visibility',
         'skirmish_include_children',
         'skirmish_min_minutes',
     ),

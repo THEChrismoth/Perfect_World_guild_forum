@@ -50,7 +50,7 @@ def build_site_nav(request):
         guild_items += [
             _item('Ивенты', 'swords', reverse('events:event_index'), 'events', current),
             _item('Замесы', 'zap', reverse('skirmishes:index'), 'skirmishes', current),
-            _item('Посещаемость', 'activity', reverse('attendance_stats'), 'attendance', current),
+            _item('Статистика', 'activity', reverse('attendance_stats'), 'attendance', current),
             _item(
                 'Поиск команды',
                 'users',
