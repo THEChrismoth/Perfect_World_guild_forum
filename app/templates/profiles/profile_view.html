@@ -30,20 +30,6 @@
     {% endif %}
 </section>
 
-{% if can_set_arena_preference %}
-<section class="ui-card pf-stats-card" id="arena">
-    <div class="ui-card-head">
-        <h2 class="ui-card-title">Арена</h2>
-        <a class="ui-card-link" href="{% url 'arena_list' %}">Поиск команды →</a>
-    </div>
-    <form method="post" action="{% url 'arena_preference' %}" class="arena-preference">
-        {% csrf_token %}
-        <label><input type="checkbox" name="looking_for_arena"{% if profile.looking_for_arena %} checked{% endif %}> Ищу команду на арену</label>
-        <button type="submit" class="ui-btn ui-btn-secondary ui-btn-sm">Сохранить</button>
-    </form>
-</section>
-{% endif %}
-
 <section class="ui-card pf-stats-card">
     <div class="ui-card-head">
         <h2 class="ui-card-title">Характеристики персонажа</h2>

@@ -148,7 +148,6 @@ def profile_view(request, username):
         'is_owner': is_owner,
         'can_message': can_contact(request.user, user),
         'is_guild_member': is_guild_member,
-        'can_set_arena_preference': is_owner and (is_guild_member or user.is_superuser),
         'gear_sets': profile.gear_sets(),
     }
     # Очки и их история открыты всем: в гильдии всё прозрачно.

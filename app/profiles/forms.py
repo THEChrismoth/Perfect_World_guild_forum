@@ -7,6 +7,35 @@ from core.models import SiteSettings
 from .models import MAGIC_CLASSES, GearSet, Profile, class_icon_url, damage_type
 
 
+class ArenaSearchForm(forms.Form):
+    q = forms.CharField(
+        label='Ник игрока',
+        required=False,
+        max_length=150,
+        widget=forms.TextInput(
+            attrs={'type': 'search', 'class': 'ui-input', 'placeholder': 'Ник или его часть'}
+        ),
+    )
+    min_pa = forms.IntegerField(
+        label='Мин. ПА',
+        required=False,
+        min_value=0,
+        max_value=2147483647,
+        widget=forms.NumberInput(
+            attrs={'class': 'ui-input', 'placeholder': 'От', 'inputmode': 'numeric'}
+        ),
+    )
+    min_pz = forms.IntegerField(
+        label='Мин. ПЗ',
+        required=False,
+        min_value=0,
+        max_value=2147483647,
+        widget=forms.NumberInput(
+            attrs={'class': 'ui-input', 'placeholder': 'От', 'inputmode': 'numeric'}
+        ),
+    )
+
+
 class RegistrationForm(UserCreationForm):
     email = forms.EmailField(required=True)
     # Выбирается в списке с иконками (registration/class_picker.html), поэтому без своего виджета.

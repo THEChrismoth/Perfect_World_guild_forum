@@ -12,8 +12,20 @@
         <h1 class="ui-page-title">Поиск команды на арену</h1>
         <p class="ui-page-sub">Соклановцы, которые ищут напарников.</p>
     </div>
-    <a class="ui-btn ui-btn-secondary" href="{% url 'profile_view' request.user.username %}#arena">{% ga_icon 'pencil' %}Мой поиск</a>
+    <form method="post" action="{% url 'arena_preference' %}{% querystring page=None %}" class="arena-preference">
+        {% csrf_token %}
+        <label><input type="checkbox" name="looking_for_arena"{% if request.user.profile.looking_for_arena %} checked{% endif %}> Ищу команду на арену</label>
+        <button type="submit" class="ui-btn ui-btn-secondary ui-btn-sm">Сохранить</button>
+    </form>
 </header>
+
+<form method="get" class="ui-card arena-filters" aria-label="Поиск игроков">
+    {% for field in form %}{% include 'profiles/includes/field.html' %}{% endfor %}
+    <div class="ui-page-actions">
+        <button class="ui-btn ui-btn-primary" type="submit">{% ga_icon 'search' %}Найти</button>
+        {% if filtered %}<a class="ui-btn ui-btn-secondary" href="{% url 'arena_list' %}">Сбросить</a>{% endif %}
+    </div>
+</form>
 
 {% if page %}
 <div class="arena-grid">
@@ -46,16 +58,21 @@
 </div>
 {% if page.has_other_pages %}
 <nav class="ui-page-actions arena-pages" aria-label="Страницы игроков">
-    {% if page.has_previous %}<a class="ui-btn ui-btn-secondary" href="?page={{ page.previous_page_number }}">← Назад</a>{% endif %}
+    {% if page.has_previous %}<a class="ui-btn ui-btn-secondary" href="{% querystring page=page.previous_page_number %}">← Назад</a>{% endif %}
     <span>{{ page.number }} / {{ page.paginator.num_pages }}</span>
-    {% if page.has_next %}<a class="ui-btn ui-btn-secondary" href="?page={{ page.next_page_number }}">Далее →</a>{% endif %}
+    {% if page.has_next %}<a class="ui-btn ui-btn-secondary" href="{% querystring page=page.next_page_number %}">Далее →</a>{% endif %}
 </nav>
 {% endif %}
-{% else %}
+{% elif not form.errors %}
 <section class="ui-card ui-empty">
     <span class="ui-empty-icon">{% ga_icon 'users' %}</span>
+    {% if filtered %}
+    <h2 class="ui-empty-title">По вашему запросу никого не найдено</h2>
+    <p class="ui-empty-text">Попробуйте другую часть ника или уменьшите минимум ПА и ПЗ.</p>
+    {% else %}
     <h2 class="ui-empty-title">Пока никто не ищет команду</h2>
-    <p class="ui-empty-text">Поставьте отметку в своём профиле, чтобы соклановцы могли вам написать.</p>
+    <p class="ui-empty-text">Поставьте галочку «Ищу команду на арену» и сохраните, чтобы добавить свою карточку.</p>
+    {% endif %}
 </section>
 {% endif %}
 {% endblock %}

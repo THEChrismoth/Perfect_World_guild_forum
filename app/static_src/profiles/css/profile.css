@@ -90,8 +90,27 @@
 }
 
 /* ---------- Поиск команды на арену ---------- */
-#arena {
-    scroll-margin-top: 80px;
+.arena-filters {
+    display: grid;
+    grid-template-columns: minmax(10rem, 1fr) repeat(2, minmax(6rem, 9rem)) auto;
+    align-items: end;
+    gap: 12px;
+    margin-bottom: 16px;
+}
+
+.arena-filters .ui-field {
+    min-width: 0;
+}
+
+@media (max-width: 800px) {
+    .arena-filters {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+
+    .arena-filters .ui-field:first-child,
+    .arena-filters .ui-page-actions {
+        grid-column: 1 / -1;
+    }
 }
 
 .arena-preference,
