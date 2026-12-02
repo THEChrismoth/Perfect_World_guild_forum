@@ -92,7 +92,7 @@
 /* ---------- Поиск команды на арену ---------- */
 .arena-filters {
     display: grid;
-    grid-template-columns: minmax(10rem, 1fr) repeat(2, minmax(6rem, 9rem)) auto;
+    grid-template-columns: minmax(9rem, 1.2fr) minmax(8rem, 1fr) repeat(2, minmax(5rem, 7rem)) auto;
     align-items: end;
     gap: 12px;
     margin-bottom: 16px;
@@ -102,12 +102,45 @@
     min-width: 0;
 }
 
-@media (max-width: 800px) {
+.arena-class-picker { position: relative; }
+.arena-class-picker summary {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+    cursor: pointer;
+}
+.arena-class-picker summary::-webkit-details-marker { display: none; }
+.arena-class-picker summary span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.arena-class-picker summary svg { flex-shrink: 0; }
+.arena-class-options {
+    position: absolute;
+    z-index: 3;
+    inset: calc(100% + 4px) 0 auto;
+    max-height: 15rem;
+    overflow: auto;
+    padding: 6px;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm);
+    background: var(--surface);
+    box-shadow: var(--card-shadow);
+}
+.arena-class-options label {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 6px;
+    cursor: pointer;
+}
+.arena-class-options label:hover { background: var(--hover); }
+.arena-class-options input { accent-color: var(--accent); }
+
+@media (max-width: 1000px) {
     .arena-filters {
         grid-template-columns: repeat(2, minmax(0, 1fr));
     }
 
-    .arena-filters .ui-field:first-child,
+    .arena-filters .ui-field:first-child, .arena-filters .arena-class-field,
     .arena-filters .ui-page-actions {
         grid-column: 1 / -1;
     }
@@ -148,6 +181,33 @@
     flex-direction: column;
     gap: 16px;
 }
+
+.arena-player-head h2 { min-width: 0; }
+.arena-class { margin-left: auto; flex-shrink: 0; }
+.arena-stats {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 3.6rem), 1fr));
+    gap: 6px;
+    margin: 0;
+}
+.arena-stats > div {
+    min-width: 0;
+    padding: 8px 4px;
+    border-radius: var(--radius-sm);
+    background: var(--hover);
+    text-align: center;
+}
+.arena-stats dt { color: var(--text-muted); font-size: 11px; }
+.arena-stats dd {
+    margin: 3px 0 0;
+    color: var(--text-strong);
+    font-size: 14px;
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+    overflow-wrap: anywhere;
+}
+.arena-gear summary { color: var(--text-secondary); font-size: 13px; cursor: pointer; }
+.arena-gear[open] summary { margin-bottom: 10px; }
 
 .arena-player-head a {
     color: inherit;

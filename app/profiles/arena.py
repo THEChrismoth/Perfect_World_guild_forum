@@ -40,6 +40,8 @@ def arena_list(request):
     )
     form = ArenaSearchForm(request.GET)
     if form.is_valid():
+        if form.cleaned_data['classes']:
+            players = players.filter(profile__player_class__in=form.cleaned_data['classes'])
         nickname = form.cleaned_data['q']
         if nickname:
             # SQLite LIKE игнорирует регистр только у ASCII, а ники часто кириллические.

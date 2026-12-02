@@ -69,6 +69,20 @@ class ArenaSearchTests(TestCase):
             self.assertIn('min_pz', response.context['form'].errors)
             self.assertFalse(response.context['page'])
 
+    def test_classes_combine_with_name_and_main_set_thresholds(self):
+        Profile.objects.filter(user=self.partner).update(looking_for_arena=True, player_class='mag')
+        Profile.objects.filter(user=self.viewer).update(looking_for_arena=True, player_class='var')
+        self.partner.gear_sets.filter(kind='pa').update(pa=42, hp=105000)
+        self.assertEqual(self.listed_ids(classes=['mag', 'var']), {self.partner.pk, self.viewer.pk})
+        self.assertEqual(self.listed_ids(classes=['var'], q='ере'), set())
+        response = self.client.get(self.url, {'classes': ['var', 'mag'], 'min_pa': 42})
+        self.assertEqual([p.pk for p in response.context['page']], [self.partner.pk])
+        self.assertContains(response, 'Арена Авроры')
+        self.assertContains(response, '<dt title="Здоровье">ХП</dt><dd>105000</dd>', html=True)
+        self.assertIn(
+            'classes', self.client.get(self.url, {'classes': ['unknown']}).context['form'].errors
+        )
+
     def test_search_filters_survive_paging_and_saving_the_checkbox(self):
         for n in range(25):
             user = User.objects.create_user(f'Арена{n:02d}')

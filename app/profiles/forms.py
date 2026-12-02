@@ -16,6 +16,12 @@ class ArenaSearchForm(forms.Form):
             attrs={'type': 'search', 'class': 'ui-input', 'placeholder': 'Ник или его часть'}
         ),
     )
+    classes = forms.MultipleChoiceField(
+        label='Классы',
+        required=False,
+        choices=Profile.CLASS_CHOICES,
+        widget=forms.CheckboxSelectMultiple,
+    )
     min_pa = forms.IntegerField(
         label='Мин. ПА',
         required=False,
@@ -34,6 +40,12 @@ class ArenaSearchForm(forms.Form):
             attrs={'class': 'ui-input', 'placeholder': 'От', 'inputmode': 'numeric'}
         ),
     )
+
+    @property
+    def class_summary(self):
+        selected = self['classes'].value() or []
+        names = [label for key, label in Profile.CLASS_CHOICES if key in selected]
+        return ', '.join(names) if names else 'Все классы'
 
 
 class RegistrationForm(UserCreationForm):

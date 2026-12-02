@@ -52,7 +52,7 @@ def build_site_nav(request):
             _item('Замесы', 'zap', reverse('skirmishes:index'), 'skirmishes', current),
             _item('Статистика', 'activity', reverse('attendance_stats'), 'attendance', current),
             _item(
-                'Поиск команды',
+                'Арена Авроры',
                 'users',
                 reverse('arena_list'),
                 'arena_list',

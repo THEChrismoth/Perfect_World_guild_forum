@@ -1,7 +1,7 @@
 {% extends 'base.html' %}
 {% load static ga_admin %}
 
-{% block title %}Поиск команды на арену — {{ site_settings.site_name }}{% endblock %}
+{% block title %}Арена Авроры — {{ site_settings.site_name }}{% endblock %}
 {% block extra_css %}
     <link rel="stylesheet" href="{% static 'profiles/css/profile.css' %}">
 {% endblock %}
@@ -9,7 +9,7 @@
 {% block content %}
 <header class="ui-page-head">
     <div>
-        <h1 class="ui-page-title">Поиск команды на арену</h1>
+        <h1 class="ui-page-title">Арена Авроры</h1>
         <p class="ui-page-sub">Соклановцы, которые ищут напарников.</p>
     </div>
     <form method="post" action="{% url 'arena_preference' %}{% querystring page=None %}" class="arena-preference">
@@ -20,7 +20,17 @@
 </header>
 
 <form method="get" class="ui-card arena-filters" aria-label="Поиск игроков">
-    {% for field in form %}{% include 'profiles/includes/field.html' %}{% endfor %}
+    {% include 'profiles/includes/field.html' with field=form.q %}
+    <div class="ui-field arena-class-field">
+        <span class="ui-label" id="arena-class-label">Классы</span>
+        <details class="arena-class-picker">
+            <summary class="ui-input" aria-labelledby="arena-class-label arena-selected-classes"><span id="arena-selected-classes">{{ form.class_summary }}</span>{% ga_icon 'chevron-down' %}</summary>
+            <div class="arena-class-options" role="group" aria-labelledby="arena-class-label">{{ form.classes }}</div>
+        </details>
+        {% if form.classes.errors %}<span class="ui-error">{{ form.classes.errors|join:" " }}</span>{% endif %}
+    </div>
+    {% include 'profiles/includes/field.html' with field=form.min_pa %}
+    {% include 'profiles/includes/field.html' with field=form.min_pz %}
     <div class="ui-page-actions">
         <button class="ui-btn ui-btn-primary" type="submit">{% ga_icon 'search' %}Найти</button>
         {% if filtered %}<a class="ui-btn ui-btn-secondary" href="{% url 'arena_list' %}">Сбросить</a>{% endif %}
@@ -35,17 +45,23 @@
             <span class="arena-icon" aria-hidden="true">
                 {% if player.profile.get_icon_url %}<img src="{{ player.profile.get_icon_url }}" alt="">{% else %}{% ga_icon 'users' %}{% endif %}
             </span>
-            <div>
-                <h2 class="ui-card-title"><a href="{% url 'profile_view' player.username %}">{{ player.username }}</a></h2>
-                <span class="ui-help">{{ player.profile.get_player_class_display|default:'Класс не указан' }}</span>
-            </div>
+            <h2 class="ui-card-title"><a href="{% url 'profile_view' player.username %}">{{ player.username }}</a></h2>
+            <span class="ui-badge ui-badge-muted arena-class">{{ player.profile.get_player_class_display|default:'Без класса' }}</span>
         </header>
         {% with gear=player.arena_sets.0 %}
             {% if gear and not gear.is_empty %}
-                <div class="pf-group">
-                    <h3 class="pf-group-title">{{ gear.get_kind_display }}</h3>
-                    <dl>{% include 'profiles/includes/stats_rows.html' %}</dl>
-                </div>
+                <dl class="arena-stats" aria-label="Характеристики основного сета">
+                    <div><dt title="Показатель атаки">ПА</dt><dd>{{ gear.pa }}</dd></div>
+                    <div><dt title="Показатель защиты">ПЗ</dt><dd>{{ gear.pz }}</dd></div>
+                    <div><dt title="Здоровье">ХП</dt><dd>{{ gear.hp }}</dd></div>
+                    <div><dt title="Бонус уровня">БУ</dt><dd>{{ gear.bu }}</dd></div>
+                    <div><dt title="Боевой дух">БД</dt><dd>{{ gear.bd }}</dd></div>
+                </dl>
+                <details class="arena-gear"><summary>Все характеристики</summary>
+                    <div class="pf-group"><h3 class="pf-group-title">{{ gear.get_kind_display }}</h3>
+                        <dl>{% include 'profiles/includes/stats_rows.html' %}</dl>
+                    </div>
+                </details>
             {% else %}
                 <p class="pf-empty">Характеристики основного сета пока не заполнены.</p>
             {% endif %}
@@ -68,11 +84,12 @@
     <span class="ui-empty-icon">{% ga_icon 'users' %}</span>
     {% if filtered %}
     <h2 class="ui-empty-title">По вашему запросу никого не найдено</h2>
-    <p class="ui-empty-text">Попробуйте другую часть ника или уменьшите минимум ПА и ПЗ.</p>
+    <p class="ui-empty-text">Измените фильтры или сбросьте их, чтобы увидеть всех доступных игроков.</p>
     {% else %}
     <h2 class="ui-empty-title">Пока никто не ищет команду</h2>
     <p class="ui-empty-text">Поставьте галочку «Ищу команду на арену» и сохраните, чтобы добавить свою карточку.</p>
     {% endif %}
 </section>
 {% endif %}
+<script src="{% static 'profiles/js/arena_classes.js' %}" defer></script>
 {% endblock %}
