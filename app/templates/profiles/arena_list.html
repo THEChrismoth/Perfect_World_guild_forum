@@ -57,11 +57,6 @@
                     <div><dt title="Бонус уровня">БУ</dt><dd>{{ gear.bu }}</dd></div>
                     <div><dt title="Боевой дух">БД</dt><dd>{{ gear.bd }}</dd></div>
                 </dl>
-                <details class="arena-gear"><summary>Все характеристики</summary>
-                    <div class="pf-group"><h3 class="pf-group-title">{{ gear.get_kind_display }}</h3>
-                        <dl>{% include 'profiles/includes/stats_rows.html' %}</dl>
-                    </div>
-                </details>
             {% else %}
                 <p class="pf-empty">Характеристики основного сета пока не заполнены.</p>
             {% endif %}

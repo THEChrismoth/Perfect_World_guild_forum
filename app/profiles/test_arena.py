@@ -138,10 +138,10 @@ class ArenaSearchTests(TestCase):
         Profile.objects.filter(user=self.partner).update(
             looking_for_arena=True, player_class='mag', main_set='pz'
         )
-        self.partner.gear_sets.filter(kind='pz').update(ma=12345, fa=98765)
-        self.partner.gear_sets.filter(kind='pa').update(ma=54321)
+        self.partner.gear_sets.filter(kind='pz').update(hp=12345, ma=98765)
+        self.partner.gear_sets.filter(kind='pa').update(hp=54321)
         response = self.client.get(self.url)
-        self.assertContains(response, 'Маг. атака')
+        self.assertNotContains(response, 'Все характеристики')
         self.assertContains(response, '12345')
         self.assertNotContains(response, '98765')
         self.assertNotContains(response, '54321')
