@@ -120,7 +120,8 @@ class AttendanceStatsTests(TestCase):
         players = {p.pk: p for p in response.context['page']}
         me = players[self.member.pk]
         self.assertEqual((me.total_visits, me.missed, me.percent), (2, 4, 33))
-        self.assertEqual((me.promised, me.unanswered, me.no_shows), (2, 2, 1))
+        self.assertNotContains(response, '<th scope="col">«Буду»</th>', html=True)
+        self.assertEqual((me.unanswered, me.no_shows), (2, 1))
         other = players[self.partner.pk]
         self.assertEqual(
             (other.total_visits, other.missed, other.percent, other.unanswered), (2, 0, 100, 0)

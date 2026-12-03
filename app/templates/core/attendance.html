@@ -38,7 +38,7 @@
 <section class="ui-card ui-card-flush">
     <div class="ui-card-head"><h2 class="ui-card-title">{% if guild_visible %}Участники гильдии{% else %}Моя статистика{% endif %}</h2></div>
     <table class="ui-table attendance-table" aria-label="Посещения игроков за выбранный период">
-        <thead><tr><th scope="col">Игрок</th><th scope="col">Посещаемость</th><th scope="col">Был</th><th scope="col">Не был</th><th scope="col">«Буду»</th><th scope="col">Не отметился</th><th scope="col">Обещал, не пришёл</th></tr></thead>
+        <thead><tr><th scope="col">Игрок</th><th scope="col">Посещаемость</th><th scope="col">Был</th><th scope="col">Не был</th><th scope="col">Не отметился</th><th scope="col">Обещал, не пришёл</th></tr></thead>
         <tbody>
         {% for player in page %}
             <tr{% if player.pk == user.pk %} class="attendance-self"{% endif %}>
@@ -48,7 +48,6 @@
                 </td>
                 <td data-label="Был"><span class="ui-badge {% if player.total_visits %}ui-badge-success{% else %}ui-badge-muted{% endif %}">{{ player.total_visits }}</span></td>
                 <td data-label="Не был"><span class="ui-badge {% if player.missed %}ui-badge-danger{% else %}ui-badge-muted{% endif %}">{{ player.missed }}</span></td>
-                <td data-label="«Буду»"><span class="ui-badge">{{ player.promised }}</span></td>
                 <td data-label="Не отметился" title="Приглашения, оставшиеся без ответа"><span class="ui-badge {% if player.unanswered %}ui-badge-warning{% else %}ui-badge-muted{% endif %}">{{ player.unanswered }}</span></td>
                 <td data-label="Обещал, не пришёл"><span class="ui-badge {% if player.no_shows %}ui-badge-danger{% else %}ui-badge-muted{% endif %}">{{ player.no_shows }}</span></td>
             </tr>

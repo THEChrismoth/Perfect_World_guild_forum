@@ -95,7 +95,6 @@ class PlayerAttendance:
     event_visits: int = 0
     skirmish_visits: int = 0
     missed: int = 0
-    promised: int = 0
     unanswered: int = 0
     no_shows: int = 0
 
@@ -134,13 +133,11 @@ def _player_rows(players, events, skirmishes):
         .values('user_id')
         .annotate(
             missed=Count('pk', filter=missed_answer),
-            promised=Count('pk', filter=Q(status='yes')),
             no_shows=Count('pk', filter=Q(status='yes') & missed_answer),
         )
     ):
         row = rows[group['user_id']]
         row.missed = group['missed']
-        row.promised = group['promised']
         row.no_shows = group['no_shows']
 
     invite_key = {
