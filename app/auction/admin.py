@@ -2,6 +2,7 @@ import base64
 
 from django import forms
 from django.contrib import admin
+from django.core.exceptions import PermissionDenied
 from django.utils import timezone
 from django.contrib import messages
 from django.urls import path, reverse
@@ -139,6 +140,7 @@ class AuctionLotAdmin(NoRelatedPopupsMixin, admin.ModelAdmin):
 
     total_bids.short_description = 'Всего ставок'
 
+    @admin.action(permissions=['change'], description='Завершить выбранные аукционы')
     def force_end_auction(self, request, queryset):
         """Завершить выбранные аукционы массовым действием."""
         ended_count = 0
@@ -159,8 +161,9 @@ class AuctionLotAdmin(NoRelatedPopupsMixin, admin.ModelAdmin):
         if errors:
             self.message_user(request, f'Ошибки: {" | ".join(errors)}', level=messages.WARNING)
 
-    force_end_auction.short_description = 'Завершить выбранные аукционы'
-
+    @admin.action(
+        permissions=['change'], description='Отменить выбранные аукционы (с возвратом очков)'
+    )
     def cancel_selected_auctions(self, request, queryset):
         """Отменить выбранные аукционы массовым действием."""
         cancelled_count = 0
@@ -180,8 +183,6 @@ class AuctionLotAdmin(NoRelatedPopupsMixin, admin.ModelAdmin):
             )
         if errors:
             self.message_user(request, f'Ошибки: {" | ".join(errors)}', level=messages.WARNING)
-
-    cancel_selected_auctions.short_description = 'Отменить выбранные аукционы (с возвратом очков)'
 
     def get_urls(self):
         urls = super().get_urls()
@@ -264,6 +265,8 @@ class AuctionLotAdmin(NoRelatedPopupsMixin, admin.ModelAdmin):
     def end_auction_view(self, request, lot_id):
         """Завершить выбранный аукцион с возможностью назначить победителя."""
         lot = self.get_object(request, lot_id)
+        if not self.has_change_permission(request, lot):
+            raise PermissionDenied
 
         if not lot:
             self.message_user(request, 'Лот не найден', level=messages.ERROR)
@@ -320,6 +323,8 @@ class AuctionLotAdmin(NoRelatedPopupsMixin, admin.ModelAdmin):
     def cancel_auction_view(self, request, lot_id):
         """Отменить выбранный аукцион."""
         lot = self.get_object(request, lot_id)
+        if not self.has_change_permission(request, lot):
+            raise PermissionDenied
 
         if not lot:
             self.message_user(request, 'Лот не найден', level=messages.ERROR)

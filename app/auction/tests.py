@@ -1,6 +1,6 @@
 from datetime import timedelta
 
-from django.contrib.auth.models import Group, User
+from django.contrib.auth.models import Group, Permission, User
 from django.test import TestCase, override_settings
 from django.urls import reverse
 from django.utils import timezone
@@ -230,6 +230,46 @@ class LotAdminTests(AuctionTestCase):
         super().setUp()
         self.admin = User.objects.create_superuser('boss', 'boss@example.com', 'pass')
         self.client.force_login(self.admin)
+
+    def test_read_only_staff_cannot_finish_or_cancel_lots(self):
+        viewer = User.objects.create_user('viewer', is_staff=True)
+        viewer.user_permissions.add(Permission.objects.get(codename='view_auctionlot'))
+        self.client.force_login(viewer)
+        detail = self.client.get(reverse('admin:auction_auctionlot_change', args=[self.lot.pk]))
+        listing = self.client.get(reverse('admin:auction_auctionlot_changelist'))
+
+        for route, action in (
+            ('auction_end_auction', 'force_end_auction'),
+            ('auction_cancel_auction', 'cancel_selected_auctions'),
+        ):
+            with self.subTest(action=action):
+                url = reverse(f'admin:{route}', args=[self.lot.pk])
+                self.assertNotContains(detail, url)
+                self.assertNotContains(listing, f'value="{action}"')
+                self.assertEqual(self.client.get(url).status_code, 403)
+                self.assertEqual(self.client.post(url, {'winner_id': ''}).status_code, 403)
+                self.lot.refresh_from_db()
+                self.assertEqual(self.lot.status, 'active')
+
+    def test_staff_with_change_permission_can_manage_lots(self):
+        editor = User.objects.create_user('editor', is_staff=True)
+        editor.user_permissions.add(Permission.objects.get(codename='change_auctionlot'))
+        self.client.force_login(editor)
+        listing = self.client.get(reverse('admin:auction_auctionlot_changelist'))
+        self.assertContains(listing, 'value="force_end_auction"')
+        self.assertContains(listing, 'value="cancel_selected_auctions"')
+
+        for route, status in (
+            ('auction_end_auction', 'ended'),
+            ('auction_cancel_auction', 'cancelled'),
+        ):
+            with self.subTest(route=route):
+                lot = AuctionLot.objects.create(name=route, initial_price=10)
+                url = reverse(f'admin:{route}', args=[lot.pk])
+                self.assertEqual(self.client.get(url).status_code, 200)
+                self.assertEqual(self.client.post(url, {'winner_id': ''}).status_code, 302)
+                lot.refresh_from_db()
+                self.assertEqual(lot.status, status)
 
     def test_create_lot_with_single_datetime_fields(self):
         response = self.client.post(
