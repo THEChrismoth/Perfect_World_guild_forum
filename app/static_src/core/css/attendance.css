@@ -23,6 +23,7 @@
 .attendance-table tbody a:hover { color: var(--accent-light); }
 .attendance-table tbody tr:last-child th { border-bottom: none; }
 .attendance-self { background: rgba(var(--accent-rgb), .07); }
+.attendance-table tbody tr:hover { background: var(--hover); }
 .attendance-rate progress {
     display: block;
     width: 64px;
