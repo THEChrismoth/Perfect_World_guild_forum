@@ -7,6 +7,7 @@ import tarfile
 import tempfile
 import unittest
 import urllib.error
+from contextlib import closing
 from pathlib import Path
 from unittest import mock
 
@@ -304,17 +305,22 @@ class EncryptedBackupTests(TempDirsMixin, TransactionTestCase):
         backup = services.run_backup(Backup.objects.create())
         (self.media_root / 'avatars' / 'a.png').unlink()
 
-        # Саму базу не трогаем: подменяем и SQLite, и pg_restore (в Docker тесты идут на PostgreSQL).
+        restored_db = self.tmp / 'restored.sqlite3'
         with (
             mock.patch('backups.services.connection'),
-            mock.patch('backups.services.sqlite3.connect') as connect,
+            mock.patch.dict(settings.DATABASES['default'], NAME=str(restored_db)),
             mock.patch(
                 'backups.services.subprocess.run', return_value=mock.Mock(returncode=0)
             ) as run,
         ):
             services.restore_backup(backup.local_path, log=lambda *_: None)
 
-        self.assertTrue(connect.called or run.called)
+        if settings.DATABASES['default']['ENGINE'] == 'django.db.backends.sqlite3':
+            with closing(sqlite3.connect(restored_db)) as conn:
+                migrations = conn.execute('SELECT COUNT(*) FROM django_migrations').fetchone()[0]
+                self.assertGreater(migrations, 0)
+        else:
+            run.assert_called_once()
         self.assertEqual((self.media_root / 'avatars' / 'a.png').read_bytes(), b'png')
 
     def test_restore_wrong_password(self):
@@ -394,13 +400,10 @@ class YandexClientTests(TestCase):
 
 @NOT_ENCRYPTED
 class RestoreTests(TempDirsMixin, TestCase):
-    def make_archive(self):
+    def make_archive(self, database):
         work = self.tmp / 'work'
-        (work / 'media' / 'posts').mkdir(parents=True)
+        (work / 'media' / 'posts').mkdir(parents=True, exist_ok=True)
         (work / 'media' / 'posts' / 'restored.png').write_bytes(b'restored')
-        with sqlite3.connect(work / 'database.sqlite3') as conn:
-            conn.execute('CREATE TABLE marker (value TEXT)')
-            conn.execute("INSERT INTO marker VALUES ('from backup')")
         (work / 'manifest.json').write_text(
             json.dumps(
                 {
@@ -413,13 +416,19 @@ class RestoreTests(TempDirsMixin, TestCase):
         )
         archive_path = self.tmp / 'backup-test.tar.gz'
         with tarfile.open(archive_path, 'w:gz') as archive:
-            for name in ('manifest.json', 'database.sqlite3', 'media'):
+            for name in ('manifest.json', 'media'):
                 archive.add(work / name, arcname=name)
+            if database is not None:
+                archive.add(database, arcname='database.sqlite3')
         return archive_path
 
     def test_restore_sqlite_and_media(self):
         target_db = self.tmp / 'site.sqlite3'
-        sqlite3.connect(target_db).close()
+        snapshot = self.tmp / 'snapshot.sqlite3'
+        with closing(sqlite3.connect(snapshot)) as conn, conn:
+            conn.execute('CREATE TABLE django_migrations (id INTEGER PRIMARY KEY)')
+            conn.execute('CREATE TABLE marker (value TEXT)')
+            conn.execute("INSERT INTO marker VALUES ('from backup')")
 
         # Подменяем базу, чтобы не трогать тестовую базу Django (в Docker это PostgreSQL).
         with (
@@ -429,13 +438,43 @@ class RestoreTests(TempDirsMixin, TestCase):
             ),
             mock.patch('backups.services.connection'),
         ):
-            services.restore_backup(self.make_archive(), log=lambda *_: None)
+            services.restore_backup(self.make_archive(snapshot), log=lambda *_: None)
 
-        with sqlite3.connect(target_db) as conn:
+        with closing(sqlite3.connect(target_db)) as conn:
             self.assertEqual(conn.execute('SELECT value FROM marker').fetchone()[0], 'from backup')
         self.assertEqual((self.media_root / 'posts' / 'restored.png').read_bytes(), b'restored')
         # Старые файлы заменены содержимым копии.
         self.assertFalse((self.media_root / 'avatars' / 'a.png').exists())
+
+    def test_incomplete_sqlite_snapshot_preserves_database_and_media(self):
+        target_db = self.tmp / 'site.sqlite3'
+        with closing(sqlite3.connect(target_db)) as conn, conn:
+            conn.execute('CREATE TABLE marker (value TEXT)')
+            conn.execute("INSERT INTO marker VALUES ('original')")
+        original = target_db.read_bytes()
+
+        empty = self.tmp / 'empty.sqlite3'
+        empty.touch()
+        corrupt = self.tmp / 'corrupt.sqlite3'
+        corrupt.write_bytes(b'incomplete snapshot')
+        unrelated = self.tmp / 'unrelated.sqlite3'
+        with closing(sqlite3.connect(unrelated)) as conn:
+            conn.execute('CREATE TABLE other (id INTEGER PRIMARY KEY)')
+
+        with (
+            mock.patch.dict(
+                settings.DATABASES['default'], ENGINE='django.db.backends.sqlite3', NAME=str(target_db)
+            ),
+            mock.patch('backups.services.connection') as live_connection,
+        ):
+            for snapshot in (None, empty, corrupt, unrelated):
+                with self.subTest(snapshot=snapshot):
+                    with self.assertRaises(services.BackupError):
+                        services.restore_backup(self.make_archive(snapshot), log=lambda *_: None)
+                    live_connection.close.assert_not_called()
+                    self.assertEqual(target_db.read_bytes(), original)
+                    self.assertEqual((self.media_root / 'avatars' / 'a.png').read_bytes(), b'png')
+                    self.assertFalse((self.media_root / 'posts' / 'restored.png').exists())
 
     def test_not_a_backup(self):
         bad = self.tmp / 'bad.tar.gz'

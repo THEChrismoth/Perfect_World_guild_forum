@@ -19,6 +19,7 @@ import sqlite3
 import subprocess
 import tarfile
 import tempfile
+from contextlib import closing
 from pathlib import Path
 
 from django.conf import settings
@@ -379,6 +380,25 @@ def sync_journal_with_files():
 # ---------- Восстановление ----------
 
 
+def _restore_sqlite(db_file, target):
+    """Проверить снимок SQLite до открытия рабочей базы на запись."""
+    try:
+        with closing(sqlite3.connect(f'{db_file.as_uri()}?mode=ro', uri=True)) as source:
+            has_schema = source.execute(
+                "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'django_migrations'"
+            ).fetchone()
+            if not has_schema:
+                raise BackupError('В копии SQLite отсутствует таблица миграций Django')
+            if source.execute('PRAGMA integrity_check(1)').fetchone() != ('ok',):
+                raise BackupError('Копия SQLite не прошла проверку целостности')
+
+            connection.close()
+            with closing(sqlite3.connect(target)) as destination:
+                source.backup(destination)
+    except sqlite3.DatabaseError as error:
+        raise BackupError(f'Не удалось восстановить базу SQLite: {error}') from error
+
+
 def restore_backup(archive_path, restore_media=True, log=print):
     """Восстановить базу и выбранные загруженные файлы из архива копии.
 
@@ -422,12 +442,29 @@ def restore_backup(archive_path, restore_media=True, log=print):
         tmp_dir = tmp_dir / 'content'
 
         manifest_path = tmp_dir / 'manifest.json'
-        if not manifest_path.exists():
+        if not manifest_path.is_file():
             raise BackupError('Это не резервная копия сайта: в архиве нет manifest.json')
-        manifest = json.loads(manifest_path.read_text(encoding='utf-8'))
+        try:
+            manifest = json.loads(manifest_path.read_text(encoding='utf-8'))
+        except ValueError as error:
+            raise BackupError('Не удалось прочитать manifest.json резервной копии') from error
+        if not isinstance(manifest, dict) or not manifest.get('created_at'):
+            raise BackupError('В manifest.json отсутствуют сведения о создании копии')
 
-        engine = manifest['database_engine']
-        db_file = tmp_dir / manifest['database_file']
+        engine = manifest.get('database_engine')
+        if engine == 'sqlite':
+            filename = 'database.sqlite3'
+        elif engine == 'postgresql':
+            filename = 'database.dump'
+        else:
+            raise BackupError(f'Неизвестный тип базы в копии: {engine}')
+        db_file = tmp_dir / filename
+        if (
+            manifest.get('database_file') != filename
+            or db_file.is_symlink()
+            or not db_file.is_file()
+        ):
+            raise BackupError(f'В архиве отсутствует ожидаемый файл базы {filename}')
         db = settings.DATABASES['default']
 
         if engine == 'postgresql':
@@ -459,23 +496,14 @@ def restore_backup(archive_path, restore_media=True, log=print):
             result = subprocess.run(command, env=env, capture_output=True, text=True)
             if result.returncode != 0:
                 raise BackupError(f'pg_restore завершился с ошибкой: {result.stderr.strip()}')
-        elif engine == 'sqlite':
+        else:
             if db['ENGINE'] != 'django.db.backends.sqlite3':
                 raise BackupError(
                     'Копия сделана из SQLite, а сайт сейчас работает на PostgreSQL. '
                     'Перенесите данные через dumpdata/loaddata (см. docs/DEVELOPMENT.md)'
                 )
             log('Восстанавливаю базу данных SQLite...')
-            connection.close()
-            source = sqlite3.connect(db_file)
-            destination = sqlite3.connect(db['NAME'])
-            try:
-                source.backup(destination)
-            finally:
-                source.close()
-                destination.close()
-        else:
-            raise BackupError(f'Неизвестный тип базы в копии: {engine}')
+            _restore_sqlite(db_file, db['NAME'])
 
         media_src = tmp_dir / 'media'
         if restore_media and manifest.get('includes_media') and media_src.exists():

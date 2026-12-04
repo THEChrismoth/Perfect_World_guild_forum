@@ -204,6 +204,8 @@ git push origin master v1.1.0
 
 Архив `backup-ГГГГММДД-ЧЧММСС.tar.gz`: `manifest.json`, дамп базы (`pg_dump --format=custom` для PostgreSQL, копия файла для SQLite) и `media/`. Копии лежат в `BACKUP_DIR` (по умолчанию `backups/` в корне репозитория, в Docker — том `backups`), с правами `600`. Клиент Яндекс Диска (`backups/yandex.py`) написан на стандартной библиотеке.
 
+При восстановлении SQLite сервис открывает снимок из архива только для чтения. До замены рабочей базы и медиа он проверяет наличие таблицы `django_migrations` и целостность снимка через `PRAGMA integrity_check`.
+
 **Шифрование** (`backups/crypto.py`):
 
 - При заданном `BACKUP_ENCRYPTION_PASSWORD` архив шифруется `gpg --symmetric` (AES-256, S2K SHA-512) в `.tar.gz.gpg`. Открытый архив собирается во временной папке и в `BACKUP_DIR` не попадает. Стандартный формат выбран намеренно: копию можно открыть без сайта.
