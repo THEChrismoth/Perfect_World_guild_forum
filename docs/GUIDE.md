@@ -222,10 +222,10 @@ docker compose exec web python manage.py check_auctions
 guild restore
 
 # восстановить копию с сервера
-guild restore backup-20261019-040000.tar.gz.gpg
+guild restore backup-20261019-040000-42.tar.gz.gpg
 
 # или скачать и восстановить копию с Яндекс Диска (если сервер новый)
-guild restore backup-20261019-040000.tar.gz.gpg --from-yandex
+guild restore backup-20261019-040000-42.tar.gz.gpg --from-yandex
 ```
 
 После восстановления `guild restore` сам перезапускает сайт.
@@ -235,8 +235,8 @@ guild restore backup-20261019-040000.tar.gz.gpg --from-yandex
 Восстановить копию, скачанную на компьютер (в папке сайта):
 
 ```bash
-docker compose cp backup-20261019-040000.tar.gz.gpg web:/app/backups/
-guild restore backup-20261019-040000.tar.gz.gpg
+docker compose cp backup-20261019-040000-42.tar.gz.gpg web:/app/backups/
+guild restore backup-20261019-040000-42.tar.gz.gpg
 ```
 
 Чтобы восстановить только базу без загруженных файлов, добавьте `--no-media`.

@@ -194,3 +194,15 @@ class Backup(models.Model):
     def local_available(self):
         path = self.local_path
         return bool(path) and not self.local_deleted and path.exists()
+
+    def unlink_local_file_if_unshared(self):
+        """Удалить файл, если другие записи журнала больше на него не ссылаются."""
+        path = self.local_path
+        if path is None:
+            return
+        # У копий старого формата имя совпадало при создании в одну секунду.
+        others = Backup.objects.filter(file_name=self.file_name, local_deleted=False).exclude(
+            pk=self.pk
+        )
+        if not others.exists():
+            path.unlink(missing_ok=True)

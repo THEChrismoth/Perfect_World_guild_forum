@@ -1,19 +1,20 @@
 """Создание, хранение и восстановление резервных копий.
 
-Копия — архив backup-ГГГГММДД-ЧЧММСС.tar.gz:
+Копия — архив backup-ГГГГММДД-ЧЧММСС-ID.tar.gz:
     manifest.json        — дата, тип базы, что внутри
     database.dump        — дамп PostgreSQL (pg_dump, формат custom)  или
     database.sqlite3     — копия базы SQLite
     media/...            — загруженные файлы (если включено)
 
 Если в .env задан BACKUP_ENCRYPTION_PASSWORD, архив шифруется GPG и сохраняется как
-backup-ГГГГММДД-ЧЧММСС.tar.gz.gpg. Незашифрованный архив при этом не попадает в папку копий
+backup-ГГГГММДД-ЧЧММСС-ID.tar.gz.gpg. Незашифрованный архив при этом не попадает в папку копий
 даже временно. На Яндекс Диск загружаются только зашифрованные копии.
 """
 
 import datetime
 import json
 import os
+import re
 import shutil
 import sqlite3
 import subprocess
@@ -48,10 +49,21 @@ def is_archive_name(name):
     )
 
 
+def _archive_order(name):
+    """Упорядочить копии по секунде создания и числовому ID, включая старые имена без ID."""
+    stamp = name.removesuffix(ENCRYPTED_SUFFIX).removesuffix(ARCHIVE_SUFFIX)
+    match = re.fullmatch(r'(backup-[0-9]{8}-[0-9]{6})-([0-9]+)', stamp)
+    if match:
+        return match[1], int(match[2])
+    return stamp, 0
+
+
 def list_archives():
     """Перечислить файлы локальных копий от новых к старым."""
     return sorted(
-        (p for p in backup_dir().iterdir() if p.is_file() and is_archive_name(p.name)), reverse=True
+        (p for p in backup_dir().iterdir() if p.is_file() and is_archive_name(p.name)),
+        key=lambda path: _archive_order(path.name),
+        reverse=True,
     )
 
 
@@ -147,7 +159,7 @@ def _build_archive(backup, include_media):
     encrypt = encryption_enabled()
     timestamp = timezone.localtime().strftime('%Y%m%d-%H%M%S')
     suffix = ENCRYPTED_ARCHIVE_SUFFIX if encrypt else ARCHIVE_SUFFIX
-    archive_path = backup_dir() / f'{ARCHIVE_PREFIX}{timestamp}{suffix}'
+    archive_path = backup_dir() / f'{ARCHIVE_PREFIX}{timestamp}-{backup.pk}{suffix}'
     # Пишем во временный файл: недописанный архив не попадет в список копий.
     partial_path = archive_path.with_name(archive_path.name + PARTIAL_SUFFIX)
 
@@ -263,7 +275,7 @@ def run_backup(backup):
     if errors:
         backup.status = 'warning'
         backup.error = '\n'.join(errors)
-    backup.save()
+    backup.save(update_fields=['status', 'error', 'finished_at'])
 
     if errors:
         # Копия на сервере есть, но что-то пошло не так — сообщаем администраторам.
@@ -297,18 +309,22 @@ def _notify_admins(backup):
 def rotate_local(keep):
     """Оставить на сервере только keep последних успешных копий."""
     backups = (
-        Backup.objects.filter(local_deleted=False).exclude(file_name='').order_by('-created_at')
+        Backup.objects.filter(local_deleted=False)
+        .exclude(file_name='')
+        .order_by('-created_at', '-pk')
     )
-    kept = 0
+    kept = set()
     for backup in backups:
-        if backup.status in Backup.COMPLETED_STATUSES and kept < keep:
-            kept += 1
-            continue
         if backup.status in ('pending', 'running'):
             continue
-        path = backup.local_path
-        if path and path.exists():
-            path.unlink()
+        if (
+            backup.status in Backup.COMPLETED_STATUSES
+            and len(kept) < keep
+            and backup.file_name not in kept
+        ):
+            kept.add(backup.file_name)
+            continue
+        backup.unlink_local_file_if_unshared()
         backup.local_deleted = True
         backup.save(update_fields=['local_deleted'])
 
@@ -333,8 +349,7 @@ def rotate_yandex(backup_settings):
         for item in disk.list_files(backup_settings.yandex_folder)
         if is_archive_name(item['name'])
     ]
-    # Имя содержит дату, поэтому сортировка по имени — это сортировка по времени.
-    files.sort(key=lambda item: item['name'], reverse=True)
+    files.sort(key=lambda item: _archive_order(item['name']), reverse=True)
     for item in files[backup_settings.keep_yandex :]:
         disk.delete(item['path'])
         Backup.objects.filter(file_name=item['name']).update(yandex_status='deleted')

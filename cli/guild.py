@@ -1057,7 +1057,7 @@ def build_parser():
     add('backup', cmd_backup, 'сделать резервную копию сейчас')
     restore = add('restore', cmd_restore, 'без файла — список копий, с файлом — восстановить')
     restore.add_argument(
-        'file', nargs='?', metavar='файл', help='например backup-20261019-040000.tar.gz.gpg'
+        'file', nargs='?', metavar='файл', help='например backup-20261019-040000-42.tar.gz.gpg'
     )
     restore.add_argument('--from-yandex', action='store_true', help='скачать копию с Яндекс Диска')
     restore.add_argument('--no-media', action='store_true', help='восстановить только базу')

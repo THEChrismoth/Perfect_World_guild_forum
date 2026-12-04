@@ -10,6 +10,4 @@ def delete_backup_file(sender, instance, **kwargs):
 
     Копия на Яндекс Диске остается — ее удаляет ротация или вы вручную.
     """
-    path = instance.local_path
-    if path and path.exists():
-        path.unlink()
+    instance.unlink_local_file_if_unshared()

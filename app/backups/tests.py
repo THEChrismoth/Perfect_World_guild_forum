@@ -180,6 +180,41 @@ class CreateBackupTests(TempDirsMixin, TransactionTestCase):
             Notification.objects.filter(user__username='admin', notification_type='error').exists()
         )
 
+    def test_same_second_backups_have_independent_archives(self):
+        with mock.patch('backups.services.timezone.localtime', return_value=moscow(2026, 10, 19, 4)):
+            first = services.run_backup(Backup.objects.create(pk=9))
+            second = services.run_backup(Backup.objects.create(pk=10))
+
+        self.assertEqual(services.list_archives(), [second.local_path, first.local_path])
+        for backup in (first, second):
+            self.assertEqual(backup.status, 'success', backup.error)
+            with tarfile.open(backup.local_path) as archive:
+                manifest = json.load(archive.extractfile('manifest.json'))
+                self.assertEqual(manifest['backup_id'], backup.pk)
+
+        services.rotate_local(1)
+        self.assertEqual(services.list_archives(), [second.local_path])
+        first.delete()
+        self.assertTrue(second.local_available)
+
+    def test_legacy_shared_archive_survives_rotation_and_deletion(self):
+        older = Backup.objects.create(status='success', file_name='backup-20261018-040000.tar.gz')
+        first = Backup.objects.create(status='success', file_name='backup-20261019-040000.tar.gz')
+        second = Backup.objects.create(status='success', file_name=first.file_name)
+        older.local_path.write_bytes(b'older')
+        second.local_path.write_bytes(b'shared')
+
+        services.rotate_local(2)
+        first.refresh_from_db()
+        self.assertFalse(first.local_available)
+        self.assertTrue(older.local_available)
+        self.assertTrue(second.local_available)
+        first.delete()
+        self.assertEqual(second.local_path.read_bytes(), b'shared')
+        path = second.local_path
+        second.delete()
+        self.assertFalse(path.exists())
+
     def test_deleting_log_entry_deletes_file(self):
         backup = services.run_backup(Backup.objects.create())
         path = backup.local_path
@@ -288,6 +323,22 @@ class YandexUploadTests(TempDirsMixin, TransactionTestCase):
         services.rotate_local(2)
         backup.refresh_from_db()
         self.assertFalse(backup.local_deleted)
+
+    def test_rotation_orders_same_second_by_numeric_id(self):
+        names = [
+            'backup-20261019-040000.tar.gz.gpg',
+            'backup-20261019-040000-9.tar.gz.gpg',
+            'backup-20261019-040000-10.tar.gz.gpg',
+            'backup-20261019-040000-11.tar.gz.gpg',
+        ]
+        files = [dict(name=name, path='app:/backups/' + name) for name in names]
+        with (
+            mock.patch.object(YandexDisk, 'list_files', return_value=files),
+            mock.patch.object(YandexDisk, 'delete') as delete,
+        ):
+            services.rotate_yandex(BackupSettings.load())
+        deleted = [call.args[0] for call in delete.call_args_list]
+        self.assertCountEqual(deleted, [item['path'] for item in files[:2]])
 
 
 @ENCRYPTED
