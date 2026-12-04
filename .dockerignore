@@ -1,5 +1,6 @@
 .git
 .gitignore
+.guild-deployed-revision
 .idea
 .venv
 **/__pycache__

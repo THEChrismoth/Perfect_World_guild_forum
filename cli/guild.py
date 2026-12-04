@@ -30,6 +30,7 @@ ROOT = SCRIPT.parent.parent
 ENV_FILE = ROOT / '.env'
 # Данные незавершенной установки: по ним guild setup продолжает с места остановки.
 SETUP_STATE = ROOT / '.guild-setup.json'
+DEPLOYED_REVISION = ROOT / '.guild-deployed-revision'
 LINK = Path('/usr/local/bin/guild')
 LOG = Path('/var/log/guild-install.log')
 
@@ -146,6 +147,8 @@ def ensure_push_defaults():
     newline = b'\r\n' if b'\r\n' in original else b'\n'
     addition = b'' if not original or original.endswith(b'\n') else newline
     addition += newline.join(missing) + newline
+    # При прерывании после записи .env следующему update нужно применить настройки.
+    DEPLOYED_REVISION.unlink(missing_ok=True)
     with ENV_FILE.open('ab') as config:
         config.write(addition)
     info('Добавлены настройки Web Push в .env')
@@ -206,7 +209,7 @@ def cmd_start(args):
     ensure_push_defaults()
     if args.build:
         info('Собираю и запускаю сайт из текущих файлов')
-        compose('up', '-d', '--build')
+        build_site()
     else:
         info('Запускаю сайт')
         compose('up', '-d')
@@ -246,8 +249,32 @@ def head():
     return git('rev-parse', 'HEAD', capture=True).stdout.strip()
 
 
+def build_site(*options, revision=None, check=True):
+    """Собрать и запустить сервисы, затем сохранить развёрнутую ревизию.
+
+    Args:
+        *options: Дополнительные аргументы для docker compose up.
+        revision: Хеш выбранного коммита. По умолчанию берётся из рабочей копии Git.
+        check: Завершить CLI при ошибке Compose. Установщик отключает это для повторной попытки.
+
+    Returns:
+        Результат запуска Docker Compose.
+    """
+    # Даже принудительная сборка той же ревизии может прерваться после замены части сервисов.
+    DEPLOYED_REVISION.unlink(missing_ok=True)
+    if revision is None and (ROOT / '.git').exists() and shutil.which('git'):
+        # start --build также работает в папке с исходниками без истории Git.
+        current = git('rev-parse', '--verify', 'HEAD', check=False, capture=True)
+        if current.returncode == 0:
+            revision = current.stdout.strip()
+    result = compose('up', '-d', '--build', *options, check=check)
+    if result.returncode == 0 and revision:
+        DEPLOYED_REVISION.write_bytes(revision.encode('ascii') + b'\n')
+    return result
+
+
 def cmd_update(args):
-    """Обновить сайт до последнего релиза (или до master с --dev) и перезапускает его."""
+    """Обновить сайт до последнего релиза (или до master с --dev) и запустить сервисы."""
     if git('diff', '--quiet', 'HEAD', '--', check=False).returncode != 0:
         warn(
             'В папке сайта есть изменённые файлы — если они мешают обновлению, git сообщит об этом.'
@@ -280,8 +307,12 @@ def cmd_update(args):
                 )
 
     after = head()
-    settings_added = ensure_push_defaults()
-    if before == after and not args.force and not settings_added:
+    ensure_push_defaults()
+    try:
+        deployed = DEPLOYED_REVISION.read_bytes().strip()
+    except FileNotFoundError:
+        deployed = None
+    if before == after and not args.force and deployed == after.encode('ascii'):
         info(
             f'Установлена последняя версия ({version_string()}). Пересобрать всё равно: guild update --force'
         )
@@ -293,7 +324,7 @@ def cmd_update(args):
         print()
 
     info('Собираю и перезапускаю сайт')
-    compose('up', '-d', '--build', '--remove-orphans')
+    build_site('--remove-orphans', revision=after)
     info('Удаляю старые образы')
     run('docker', 'image', 'prune', '-f', check=False, capture=True)
     info(f'Готово, версия {version_string()}')
@@ -906,7 +937,7 @@ def finish_setup(state):
     info('Собираю и запускаю сайт — первый запуск занимает несколько минут')
     # Повторяем: на свежем сервере скачивание образов может сорваться из-за секундного сбоя сети.
     for attempt in range(3):
-        if compose('up', '-d', '--build', check=False).returncode == 0:
+        if build_site(check=False).returncode == 0:
             break
         if attempt < 2:
             warn('Не получилось, пробую ещё раз через 10 секунд')

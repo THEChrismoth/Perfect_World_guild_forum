@@ -186,6 +186,8 @@ docker compose cp ./media/. web:/app/media/
 
 `install.sh` ставит последний тег, `guild update` переходит на последний тег (`git checkout --detach`), `guild update --dev` — на `master`. Поэтому `master` можно менять свободно: на серверы изменения попадут только с новым тегом.
 
+После успешного `docker compose up -d --build` команды `guild setup`, `guild start --build` и `guild update` записывают хеш коммита в `.guild-deployed-revision` в папке сайта. Перед новой сборкой или добавлением настроек Web Push CLI сбрасывает эту отметку. Если сборка прервалась, повторите ту же команду обновления. На существующей установке без отметки первый `guild update` один раз пересоберёт текущую версию.
+
 Выпуск релиза:
 
 ```bash

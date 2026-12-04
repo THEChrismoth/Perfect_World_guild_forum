@@ -15,7 +15,9 @@ class PushProvisioningTests(TestCase):
         self.env = root / '.env'
         self.template = root / '.env.example'
         self.template.write_bytes(b'WEB_PUSH_ENABLED=True\nWEB_PUSH_SUBJECT=auto\n')
-        locations = patch.multiple(guild, ROOT=root, ENV_FILE=self.env)
+        locations = patch.multiple(
+            guild, ROOT=root, ENV_FILE=self.env, DEPLOYED_REVISION=root / '.guild-deployed-revision'
+        )
         locations.start()
         self.addCleanup(locations.stop)
 
@@ -29,18 +31,21 @@ class PushProvisioningTests(TestCase):
 
     def test_update_provisions_existing_release(self):
         self.env.write_bytes(b'DOMAIN=guild.example.org\n')
+        guild.DEPLOYED_REVISION.write_bytes(b'abc\n')
         with patch.multiple(
             guild,
             head=Mock(return_value='abc'),
             latest_release=Mock(return_value='v1'),
             git=Mock(return_value=Mock(returncode=0, stdout='abc\n')),
-            compose=Mock(),
+            compose=Mock(return_value=Mock(returncode=0)),
             run=Mock(),
             version_string=Mock(return_value='v1'),
         ):
             for _ in range(2):
                 guild.cmd_update(argparse.Namespace(dev=False, force=False))
-            guild.compose.assert_called_once_with('up', '-d', '--build', '--remove-orphans')
+            guild.compose.assert_called_once_with(
+                'up', '-d', '--build', '--remove-orphans', check=True
+            )
         self.assertIn(b'WEB_PUSH_ENABLED=True\nWEB_PUSH_SUBJECT=auto\n', self.env.read_bytes())
 
     def test_older_release_without_push_keeps_existing_configuration(self):
