@@ -6,7 +6,6 @@ from django.urls import reverse
 from django.views.decorators.http import require_POST
 
 from profiles.forms import TS3_UID_RE
-from profiles.models import Profile
 from reception.views import check_guild_member
 from .models import TeamSpeakSettings, TsLink, TsRoom, TsTask
 from .tasks import confirm_link, request_link
@@ -84,21 +83,17 @@ def request_access(request):
 
 @login_required
 def confirm(request, token):
-    link = TsLink.objects.filter(token=token).first()
-    # Ссылка подтверждает, что TS-клиент принадлежит именно этому аккаунту сайта.
-    if not link or link.user_id != request.user.pk:
-        raise Http404('Ссылка не найдена или принадлежит другому аккаунту')
-    if link.verified:
-        messages.info(request, 'TS3 ID уже подтверждён')
-    else:
-        confirm_link(link)
-        # Подтверждённый ID сохраняем в профиль — вводить его вручную не нужно.
-        # update() вместо save(): сигнал смены TS3 ID здесь не нужен.
-        Profile.objects.filter(user=request.user).update(ts3_id=link.uid)
+    try:
+        confirmed = confirm_link(request.user, token)
+    except TsLink.DoesNotExist:
+        raise Http404('Ссылка не найдена или принадлежит другому аккаунту') from None
+    if confirmed:
         messages.success(
             request,
             'TeamSpeak привязан! Бот выдаст вам группу «Член гильдии» в течение нескольких секунд.',
         )
+    else:
+        messages.info(request, 'TS3 ID уже подтверждён')
     return _back(request)
 
 

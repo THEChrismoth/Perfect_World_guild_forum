@@ -1,8 +1,13 @@
 """Постановка задач боту и обработка их результатов на стороне сайта."""
 
+from django.contrib.auth.models import User
+from django.core.exceptions import PermissionDenied
+from django.db import transaction
 from django.urls import reverse
 from django.utils import timezone
 
+from core.roles import is_guild_member
+from profiles.models import Profile
 from .models import TeamSpeakSettings, TsLink, TsRoom, TsTask
 
 
@@ -68,6 +73,15 @@ def apply_task_result(task):
         )
 
 
+def _lock_guild_member(user):
+    """Проверить членство под той же блокировкой игрока, что и при исключении."""
+    member = User.objects.select_for_update(no_key=True).get(pk=user.pk)
+    if not member.is_active or not is_guild_member(member):
+        raise PermissionDenied('Доступ в TeamSpeak выдаётся только членам гильдии')
+    return member
+
+
+@transaction.atomic
 def request_link(user, uid, confirm_url_builder):
     """Начать привязку и поставить боту задачу отправки ссылки в TeamSpeak.
 
@@ -78,7 +92,11 @@ def request_link(user, uid, confirm_url_builder):
 
     Returns:
         Созданная или обновлённая привязка в статусе pending.
+
+    Raises:
+        PermissionDenied: Аккаунт неактивен или игрок выбыл из гильдии.
     """
+    user = _lock_guild_member(user)
     link, _ = TsLink.objects.update_or_create(
         user=user,
         defaults={
@@ -98,12 +116,32 @@ def request_link(user, uid, confirm_url_builder):
     return link
 
 
-def confirm_link(link):
-    """Подтвердить привязку и поставить задачу выдачи TS-группы гильдии."""
+@transaction.atomic
+def confirm_link(user, token):
+    """Подтвердить личную ссылку игрока и поставить задачу выдачи группы.
+
+    Args:
+        user: Владелец ссылки, вошедший на сайт.
+        token: Токен из сообщения бота.
+
+    Returns:
+        True при первом подтверждении, False при повторном открытии.
+
+    Raises:
+        PermissionDenied: Аккаунт неактивен или игрок выбыл из гильдии.
+        TsLink.DoesNotExist: Ссылка отозвана или принадлежит другому игроку.
+    """
+    user = _lock_guild_member(user)
+    link = TsLink.objects.select_for_update().get(user=user, token=token)
+    if link.verified:
+        return False
     link.status = 'verified'
     link.verified_at = timezone.now()
     link.save(update_fields=['status', 'verified_at'])
-    TsTask.enqueue('grant_guild', user=link.user, uid=link.uid)
+    # ID уже подтверждён: сигнал ручной смены TS3 ID вызывать не нужно.
+    Profile.objects.filter(user=user).update(ts3_id=link.uid)
+    TsTask.enqueue('grant_guild', user=user, uid=link.uid)
+    return True
 
 
 def revoke_link(link):

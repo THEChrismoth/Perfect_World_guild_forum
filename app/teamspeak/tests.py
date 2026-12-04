@@ -138,9 +138,42 @@ class LinkFlowTests(TestCase):
 
         self.client.force_login(self.user)
         self.client.get(reverse('teamspeak:confirm', args=[link.token]))
+        self.client.get(reverse('teamspeak:confirm', args=[link.token]))
         link.refresh_from_db()
         self.assertTrue(link.verified)
-        self.assertTrue(TsTask.objects.filter(type='grant_guild', payload__uid=UID_A).exists())
+        self.assertEqual(TsTask.objects.filter(type='grant_guild', payload__uid=UID_A).count(), 1)
+
+    def test_pending_link_expires_on_removal_and_rejoin_requires_new_link(self):
+        guild = Group.objects.get(name=GUILD_GROUP)
+        self.client.post(reverse('teamspeak:request_access'), {'uid': UID_B})
+        old_token = TsLink.objects.get(user=self.user).token
+
+        self.user.groups.remove(guild)
+        self.assertFalse(TsLink.objects.filter(user=self.user).exists())
+        self.user.groups.add(guild)
+        old_url = reverse('teamspeak:confirm', args=[old_token])
+        self.assertEqual(self.client.get(old_url).status_code, 404)
+        self.assertFalse(TsTask.objects.filter(type='grant_guild').exists())
+
+        self.client.post(reverse('teamspeak:request_access'), {'uid': UID_B})
+        new_link = TsLink.objects.get(user=self.user)
+        self.client.get(reverse('teamspeak:confirm', args=[new_link.token]))
+        grant = TsTask.objects.get(user=self.user, type='grant_guild')
+        self.assertEqual(grant.payload['uid'], UID_B)
+
+    def test_legacy_pending_link_requires_current_membership(self):
+        self.user.groups.clear()
+        link = TsLink.objects.create(user=self.user, uid=UID_B, token=TsLink.new_token())
+        response = self.client.get(reverse('teamspeak:confirm', args=[link.token]))
+
+        self.assertEqual(response.status_code, 403)
+        link.refresh_from_db()
+        self.assertFalse(link.verified)
+        self.user.profile.refresh_from_db()
+        self.assertEqual(self.user.profile.ts3_id, UID_A)
+        self.assertFalse(TsTask.objects.filter(type='grant_guild').exists())
+        self.user.groups.add(Group.objects.get(name=GUILD_GROUP))
+        self.assertFalse(TsLink.objects.filter(pk=link.pk).exists())
 
     def test_not_guild_member_rejected(self):
         outsider = User.objects.create_user('Гость', password='pass')
@@ -257,6 +290,29 @@ class RoomTests(TestCase):
 
 @override_settings(SECURE_SSL_REDIRECT=False)
 class SyncSignalTests(TestCase):
+    def test_clear_guild_invalidates_pending_links_and_keeps_verified_identity(self):
+        pending = make_member('Новобранец')
+        TsLink.objects.create(user=pending, uid=UID_A, token=TsLink.new_token())
+        verified = make_member('Ветеран', uid=UID_B, verified=True)
+        guild = Group.objects.get(name=GUILD_GROUP)
+
+        guild.user_set.clear()
+        self.assertFalse(TsLink.objects.filter(user=pending).exists())
+        self.assertTrue(TsLink.objects.get(user=verified).verified)
+        self.assertEqual(TsTask.objects.get(type='revoke_guild').user, verified)
+        guild.user_set.add(verified)
+        self.assertEqual(TsTask.objects.get(type='grant_guild').user, verified)
+
+    def test_removing_other_group_preserves_pending_link(self):
+        user = make_member('Новобранец')
+        link = TsLink.objects.create(user=user, uid=UID_A, token=TsLink.new_token())
+        other = Group.objects.create(name='Стражи')
+        user.groups.add(other)
+        user.groups.remove(other)
+
+        self.assertTrue(TsLink.objects.filter(pk=link.pk, status='pending').exists())
+        self.assertFalse(TsTask.objects.exists())
+
     def test_removed_from_guild_revokes(self):
         user = make_member('Аквилон', uid=UID_A, verified=True)
 
