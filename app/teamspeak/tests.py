@@ -12,6 +12,7 @@ from django.utils import timezone
 from auction.models import PointsTransaction
 from events.models import EventAttendance, EventNotification, EventType
 from profiles.forms import ProfileForm
+from profiles.models import Profile
 from . import attendance
 from .models import GUILD_GROUP, EventPresence, TeamSpeakSettings, TsLink, TsRoom, TsTask
 
@@ -467,6 +468,16 @@ class AttendanceTests(TestCase):
         self.promised.profile.save()
         self.finish()
         self.assertEqual(User.objects.get(pk=self.promised.pk).profile.activity_points, 0)
+
+    def test_missing_profile_keeps_settlement_open(self):
+        self.report(1, ['Гильдия', 'МТВ / ГВГ'])
+        self.report(2, ['Гильдия', 'МТВ / ГВГ'])
+        self.promised.profile.delete()
+        with self.assertRaises(Profile.DoesNotExist):
+            self.finish()
+        self.notification.refresh_from_db()
+        self.assertIsNone(self.notification.points_processed_at)
+        self.assertFalse(PointsTransaction.objects.exists())
 
     def test_draft_is_not_tracked_or_finalized(self):
         self.notification.sent_at = None

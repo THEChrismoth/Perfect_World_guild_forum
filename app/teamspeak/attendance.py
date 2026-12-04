@@ -12,10 +12,11 @@
 import datetime
 import logging
 
-from django.contrib.auth.models import Group, User
+from django.contrib.auth.models import User
 from django.db import transaction
 from django.utils import timezone
 
+from profiles.models import Profile
 from .models import GUILD_GROUP, EventPresence, TsLink
 
 logger = logging.getLogger(__name__)
@@ -121,12 +122,26 @@ def finalize_due(now=None):
     return done
 
 
-def _invited_users(notification):
-    users = list(notification.sent_to_users.all())
-    if users:
-        return users
-    group = Group.objects.filter(name=GUILD_GROUP).first()
-    return list(group.user_set.all()) if group else []
+def _absent_user_ids(notification, present_ids):
+    """Выбрать пропустивших ивент по правилу штрафов этого типа."""
+    scope = notification.event_type.penalty_scope
+    if scope == 'promised':
+        # Ответ мог сохраниться у игрока вне списка рассылки.
+        candidates = set(
+            notification.attendances.filter(status='yes').values_list('user_id', flat=True)
+        )
+    else:
+        candidates = set(notification.sent_to_users.values_list('pk', flat=True))
+        if not candidates:
+            # У старых приглашений мог отсутствовать сохранённый список получателей.
+            candidates = set(
+                User.objects.filter(groups__name=GUILD_GROUP).values_list('pk', flat=True)
+            )
+        if scope == 'not_declined':
+            candidates.difference_update(
+                notification.attendances.filter(status='no').values_list('user_id', flat=True)
+            )
+    return candidates - present_ids
 
 
 def finalize(notification_id, now=None):
@@ -144,6 +159,7 @@ def finalize(notification_id, now=None):
 
     Raises:
         EventNotification.DoesNotExist: Дата ивента не найдена.
+        Profile.DoesNotExist: У игрока, которому полагаются очки или штраф, отсутствует профиль.
     """
     from auction.models import PointsTransaction
     from events.models import EventNotification
@@ -167,62 +183,56 @@ def finalize(notification_id, now=None):
             ).values_list('user_id', flat=True)
         )
 
-        statuses = dict(notification.attendances.values_list('user_id', 'status'))
-        invited = _invited_users(notification)
-        if event_type.penalty_scope == 'promised':
-            candidates = [u for u in invited if statuses.get(u.pk) == 'yes']
-            # Ответивший «Приду» мог не попасть в список рассылки (например, приглашение без рассылки).
-            known = {u.pk for u in candidates}
-            candidates += list(
-                User.objects.filter(
-                    pk__in=[uid for uid, s in statuses.items() if s == 'yes' and uid not in known]
-                )
-            )
-        elif event_type.penalty_scope == 'not_declined':
-            candidates = [u for u in invited if statuses.get(u.pk) != 'no']
-        else:
-            candidates = invited
-        absent = [u for u in candidates if u.pk not in present_ids]
-
-        notifications = []
+        absent_ids = _absent_user_ids(notification, present_ids)
+        affected_ids = set()
         if event_type.points_present:
-            for user in User.objects.filter(pk__in=present_ids).select_related('profile'):
-                user.profile.add_points(event_type.points_present)
-                PointsTransaction.objects.create(
-                    user=user,
-                    amount=event_type.points_present,
-                    transaction_type='credit',
-                    description=f'Участие в ивенте: {title}'[:255],
-                )
-                notifications.append(
-                    prepare_notification(
-                        user,
-                        '⭐ Очки за ивент',
-                        f'+{event_type.points_present} очков активности за участие: {title}',
-                        notification_type='success',
-                    )
-                )
-
+            affected_ids.update(present_ids)
         if event_type.points_absent:
-            for user in absent:
-                profile = user.profile
-                penalty = min(event_type.points_absent, profile.activity_points)
-                profile.activity_points -= penalty
-                profile.save()
-                PointsTransaction.objects.create(
-                    user=user,
-                    amount=penalty,
-                    transaction_type='debit',
-                    description=f'Отсутствие на ивенте: {title}'[:255],
+            affected_ids.update(absent_ids)
+
+        # Аукцион блокирует ту же строку профиля. Для пересекающихся ивентов
+        # берём все профили в одном порядке, независимо от результата явки.
+        profiles = (
+            Profile.objects.select_for_update(of=('self',))
+            .filter(user_id__in=affected_ids)
+            .select_related('user')
+            .order_by('pk')
+        )
+        if len(profiles) != len(affected_ids):
+            raise Profile.DoesNotExist('Для расчёта очков нужны профили всех участников операции.')
+        notifications = []
+        for profile in profiles:
+            user = profile.user
+            if user.pk in present_ids:
+                amount = event_type.points_present
+                profile.add_points(amount)
+                transaction_type = 'credit'
+                description = f'Участие в ивенте: {title}'
+                notice = prepare_notification(
+                    user,
+                    '⭐ Очки за ивент',
+                    f'+{amount} очков активности за участие: {title}',
+                    notification_type='success',
                 )
-                notifications.append(
-                    prepare_notification(
-                        user,
-                        '⚠️ Пропуск ивента',
-                        f'−{penalty} очков активности за отсутствие: {title}',
-                        notification_type='warning',
-                    )
+            else:
+                amount = min(event_type.points_absent, profile.activity_points)
+                profile.activity_points -= amount
+                profile.save(update_fields=['activity_points', 'earned_points'])
+                transaction_type = 'debit'
+                description = f'Отсутствие на ивенте: {title}'
+                notice = prepare_notification(
+                    user,
+                    '⚠️ Пропуск ивента',
+                    f'−{amount} очков активности за отсутствие: {title}',
+                    notification_type='warning',
                 )
+            PointsTransaction.objects.create(
+                user=user,
+                amount=amount,
+                transaction_type=transaction_type,
+                description=description[:255],
+            )
+            notifications.append(notice)
 
         save_notification_batch(notifications)
         notification.points_processed_at = now
@@ -230,6 +240,6 @@ def finalize(notification_id, now=None):
         notification.save(update_fields=['points_processed_at', 'final_min_minutes'])
 
     logger.info(
-        'Ивент %s: участников %s, пропусков %s', notification, len(present_ids), len(absent)
+        'Ивент %s: участников %s, пропусков %s', notification, len(present_ids), len(absent_ids)
     )
     return True
