@@ -254,8 +254,7 @@ def application_vote(request, id):
             send_notification(
                 user=application.user,
                 title='🗳️ Новый голос в вашей заявке',
-                message=f'Пользователь {request.user.username} проголосовал {"ЗА" if vote == "for" else "ПРОТИВ"} '
-                f'по вашей заявке.',
+                message='По вашей заявке поступил новый голос.',
                 notification_type='application',
                 link=reverse('reception:application_detail', args=[application.id]),
             )

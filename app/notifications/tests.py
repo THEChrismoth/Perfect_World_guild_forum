@@ -77,6 +77,36 @@ class NotificationHtmlTests(TestCase):
         self.assertIn('Подробнее →', teamspeak.message)
         self.assertIn('Проголосовать', vote.message)
 
+    def test_migration_anonymizes_vote_notices_without_resending(self):
+        from importlib import import_module
+
+        from django.apps import apps
+        from django.db import connection
+
+        user = User.objects.create_user('candidate')
+        link = '/reception/detail/1/'
+        notice = send_notification(
+            user,
+            '🗳️ Новый голос в вашей заявке',
+            'Пользователь Игрок проголосовал ПРОТИВ по вашей заявке.',
+            'application',
+            link,
+        )
+        notice.mark_as_read()
+        other = send_notification(user, 'Новая заявка', 'Пользователь подал заявку.', 'application')
+        migration = import_module(
+            'notifications.migrations.0005_anonymize_application_vote_notifications'
+        )
+        migration.anonymize_vote_notifications(apps, connection.schema_editor())
+
+        notice.refresh_from_db()
+        self.assertEqual(notice.message, 'По вашей заявке поступил новый голос.')
+        self.assertEqual(notice.link, link)
+        self.assertTrue(notice.is_read)
+        other.refresh_from_db()
+        self.assertEqual(other.message, 'Пользователь подал заявку.')
+        self.assertEqual(user.notifications.count(), 2)
+
 
 @override_settings(SECURE_SSL_REDIRECT=False)
 class NotificationViewTests(TestCase):

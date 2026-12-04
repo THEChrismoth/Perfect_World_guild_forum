@@ -2,6 +2,7 @@ from django.contrib.auth.models import User
 from django.test import TestCase, override_settings
 from django.urls import reverse
 
+from notifications.utils import build_message_html
 from .models import Application, ApplicationVote
 
 
@@ -205,6 +206,24 @@ class VotingPageTests(TestCase):
         # Из окна обсуждения возвращается только содержимое окна, без каркаса сайта.
         self.assertContains(response, 'Знаю его, норм')
         self.assertNotContains(response, '<html')
+
+    def test_candidate_receives_the_same_notice_for_both_votes(self):
+        vote_url = reverse('reception:application_vote', args=[self.voting.pk])
+        link = reverse('reception:application_detail', args=[self.voting.pk])
+        for choice in ('for', 'against', 'abstain'):
+            voter = User.objects.create_user(f'voter-{choice}')
+            voter.groups.add(self.member.groups.get())
+            self.client.force_login(voter)
+            self.client.post(vote_url, {'vote': choice, 'comment': 'Комментарий к голосу'})
+
+        notices = self.candidate.notifications.filter(notification_type='application')
+        self.assertEqual(notices.count(), 2)
+        for notice in notices:
+            self.assertEqual(notice.title, '🗳️ Новый голос в вашей заявке')
+            self.assertEqual(notice.link, link)
+            self.assertEqual(
+                notice.message, build_message_html('По вашей заявке поступил новый голос.', link)
+            )
 
     def test_site_feed_shows_only_texts(self):
         ApplicationVote.objects.create(
