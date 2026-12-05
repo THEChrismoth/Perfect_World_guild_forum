@@ -116,6 +116,41 @@ class ApplicationAdminTests(TestCase):
             ('rejected', 'Нет скриншотов'),
         )
 
+    def test_bulk_voting_counts_only_new_transitions(self):
+        from journals.models import ActionEntry
+        from notifications.models import Notification
+
+        closed = Application.objects.create(user=self.candidate, status='rejected')
+        url = reverse('admin:reception_application_changelist')
+        data = {
+            'action': 'send_to_voting_action',
+            '_selected_action': [self.application.pk, closed.pk],
+        }
+        self.assertContains(self.client.post(url, data, follow=True), 'Вынесено на голосование: 1')
+        self.assertContains(self.client.post(url, data, follow=True), 'Вынесено на голосование: 0')
+        self.assertEqual(Notification.objects.filter(user=self.candidate).count(), 1)
+        actions = ActionEntry.objects.filter(action=ActionEntry.Action.APPLICATION_VOTING)
+        self.assertEqual(actions.count(), 1)
+
+    def test_decisions_from_old_copies_preserve_rejection(self):
+        from core.roles import GUILD_GROUP
+        from journals.models import ActionEntry
+        from notifications.models import Notification
+        from . import services
+
+        self.decide('voting')
+        voting_copy = Application.objects.get(pk=self.application.pk)
+        self.decide('reject', reason='Отказ')
+
+        self.assertFalse(services.send_to_voting(self.application, self.admin))
+        self.assertFalse(services.approve(voting_copy, self.admin, add_to_guild=True))
+        self.application.refresh_from_db()
+        self.assertEqual(self.application.status, 'rejected')
+        self.assertEqual(self.application.admin_comment, 'Отказ')
+        self.assertFalse(self.candidate.groups.filter(name=GUILD_GROUP).exists())
+        self.assertEqual(Notification.objects.filter(user=self.candidate).count(), 2)
+        self.assertEqual(ActionEntry.objects.filter(module='reception').count(), 2)
+
 
 @override_settings(SECURE_SSL_REDIRECT=False)
 @override_settings(SECURE_SSL_REDIRECT=False)

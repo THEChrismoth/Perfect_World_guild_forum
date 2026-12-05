@@ -40,10 +40,11 @@ class ApplicationAdmin(NoRelatedPopupsMixin, admin.ModelAdmin):
 
     @admin.action(description='Вынести на голосование')
     def send_to_voting_action(self, request, queryset):
-        applications = [app for app in queryset if services.can_decide(app, 'voting')]
-        for app in applications:
+        sent = sum(
             services.send_to_voting(app, request.user)
-        self.message_user(request, f'Вынесено на голосование: {len(applications)}')
+            for app in queryset.filter(status__in=services.DECISIONS['voting'])
+        )
+        self.message_user(request, f'Вынесено на голосование: {sent}')
 
     def changelist_view(self, request, extra_context=None):
         return super().changelist_view(
@@ -93,23 +94,15 @@ class ApplicationAdmin(NoRelatedPopupsMixin, admin.ModelAdmin):
             reverse('admin:reception_application_change', args=[application.pk])
         )
 
-        if not services.can_decide(application, decision):
-            self.message_user(
-                request, 'Это решение для заявки в таком статусе недоступно', level=messages.ERROR
-            )
-            return back
-
         if decision == 'voting':
-            services.send_to_voting(application, request.user)
-            self.message_user(
-                request, 'Заявка вынесена на голосование, кандидат получил уведомление'
-            )
+            applied = services.send_to_voting(application, request.user)
+            success_message = 'Заявка вынесена на голосование, кандидат получил уведомление'
         elif decision == 'approve':
-            services.approve(
+            applied = services.approve(
                 application, request.user, add_to_guild=bool(request.POST.get('add_to_guild'))
             )
-            self.message_user(request, 'Заявка одобрена, кандидат получил уведомление')
-        else:
+            success_message = 'Заявка одобрена, кандидат получил уведомление'
+        elif decision == 'reject':
             reason = request.POST.get('reason', '').strip()
             if not reason:
                 self.message_user(
@@ -118,6 +111,15 @@ class ApplicationAdmin(NoRelatedPopupsMixin, admin.ModelAdmin):
                     level=messages.ERROR,
                 )
                 return back
-            services.reject(application, request.user, reason)
-            self.message_user(request, 'Заявка отклонена, кандидат получил уведомление с причиной')
+            applied = services.reject(application, request.user, reason)
+            success_message = 'Заявка отклонена, кандидат получил уведомление с причиной'
+        else:
+            applied = False
+
+        if applied:
+            self.message_user(request, success_message)
+        else:
+            self.message_user(
+                request, 'Это решение для заявки в таком статусе недоступно', level=messages.ERROR
+            )
         return back

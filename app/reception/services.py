@@ -9,6 +9,7 @@ from core.roles import GUILD_GROUP
 from journals.actions import record_action, snapshot
 from journals.models import ActionEntry
 from notifications.utils import send_notification
+from .models import Application
 
 # Какое решение из какого статуса можно принять.
 DECISIONS = {
@@ -23,14 +24,28 @@ def can_decide(application, decision):
     return application.status in DECISIONS.get(decision, ())
 
 
+def _lock_for_decision(application, decision):
+    """Заблокировать заявку до конца транзакции и проверить переход по актуальному статусу."""
+    try:
+        application.refresh_from_db(from_queryset=Application.objects.select_for_update())
+    except Application.DoesNotExist:
+        return False
+    return can_decide(application, decision)
+
+
 @transaction.atomic
 def send_to_voting(application, admin_user):
     """Допустить заявку до голосования и уведомить кандидата.
 
     Args:
-        application: Заявка, для которой вызывающий код проверил допустимость решения.
+        application: Заявка, которую выносят на голосование.
         admin_user: Пользователь, принявший решение.
+
+    Returns:
+        True, если заявка перешла на голосование.
     """
+    if not _lock_for_decision(application, 'voting'):
+        return False
     before = snapshot(application)
     application.status = 'voting'
     application.approved_at = timezone.now()
@@ -50,6 +65,7 @@ def send_to_voting(application, admin_user):
         before=before,
         after=snapshot(application),
     )
+    return True
 
 
 @transaction.atomic
@@ -57,10 +73,15 @@ def approve(application, admin_user, add_to_guild=False):
     """Одобрить заявку и при необходимости включить кандидата в гильдию.
 
     Args:
-        application: Заявка после проверки прав и допустимости перехода вызывающим кодом.
+        application: Заявка, по которой администратор принимает решение.
         admin_user: Пользователь, принявший решение.
         add_to_guild: Добавить кандидата в группу гильдии при True.
+
+    Returns:
+        True, если одобрение сохранено.
     """
+    if not _lock_for_decision(application, 'approve'):
+        return False
     before = snapshot(application)
     if add_to_guild:
         before['Член гильдии'] = application.user.groups.filter(name=GUILD_GROUP).exists()
@@ -85,6 +106,7 @@ def approve(application, admin_user, add_to_guild=False):
     record_action(
         admin_user, ActionEntry.Action.APPLICATION_APPROVE, application, before=before, after=after
     )
+    return True
 
 
 @transaction.atomic
@@ -92,10 +114,15 @@ def reject(application, admin_user, reason):
     """Отклонить заявку, сохранить причину и уведомить кандидата.
 
     Args:
-        application: Заявка после проверки допустимости решения вызывающим кодом.
+        application: Заявка, по которой администратор принимает решение.
         admin_user: Пользователь, принявший решение.
         reason: Причина отказа, показываемая кандидату.
+
+    Returns:
+        True, если отказ сохранён.
     """
+    if not _lock_for_decision(application, 'reject'):
+        return False
     before = snapshot(application)
     application.status = 'rejected'
     application.admin_comment = reason
@@ -115,6 +142,7 @@ def reject(application, admin_user, reason):
         before=before,
         after=snapshot(application),
     )
+    return True
 
 
 def discussion_items(application):
