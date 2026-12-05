@@ -78,7 +78,7 @@ def place_bid(request, lot_id, bid_amount):
 
         # Статус и время проверяем повторно уже под блокировкой.
         if not lot.can_bid:
-            messages.error(request, 'Прием ставок на этот лот завершен')
+            messages.error(request, 'Сейчас лот не принимает ставки')
             return
 
         min_bid = lot.current_price + lot.min_step
@@ -187,12 +187,7 @@ def lot_detail(request, slug):
 
     lot = get_object_or_404(AuctionLot, slug=slug)
 
-    # Проверяем, разрешены ли ставки (активен и время не истекло).
-    bidding_allowed = lot.can_bid
-    time_expired = lot.is_time_expired
-
-    # Обработка формы ставки (только если разрешены ставки).
-    if request.method == 'POST' and bidding_allowed:
+    if request.method == 'POST':
         bid_amount = request.POST.get('bid_amount')
 
         if bid_amount:
@@ -214,12 +209,12 @@ def lot_detail(request, slug):
     points = _points(request.user)
     min_bid = lot.current_price + lot.min_step
 
+    phase = lot.bidding_phase
     context = {
         'lot': lot,
         'bids': bids,
-        'bidding_allowed': bidding_allowed,
-        'time_expired': time_expired,
-        'can_bid': bidding_allowed and not user_frozen_bid and points['available'] >= min_bid,
+        'phase': phase,
+        'can_bid': phase == 'open' and not user_frozen_bid and points['available'] >= min_bid,
         'user_frozen_bid': user_frozen_bid,
         'winner': next((bid for bid in bids if bid.is_winner), None),
         'points': points,
@@ -243,6 +238,7 @@ def lot_state(request, slug):
     return JsonResponse(
         {
             'status': lot.status,
+            'phase': lot.bidding_phase,
             'end': int(lot.end_date.timestamp() * 1000) if lot.end_date else None,
             'price': lot.current_price,
             'bids': lot.bids.count(),

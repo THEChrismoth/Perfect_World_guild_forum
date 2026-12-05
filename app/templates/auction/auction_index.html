@@ -24,7 +24,7 @@
 {% include 'auction/includes/points.html' %}
 
 <section class="ac-section">
-    <h2 class="ac-section-title">Идут торги <span class="ui-badge ui-badge-muted">{{ active_lots.paginator.count }}</span></h2>
+    <h2 class="ac-section-title">Актуальные лоты <span class="ui-badge ui-badge-muted">{{ active_lots.paginator.count }}</span></h2>
     {% if active_lots %}
         <div class="ac-grid">
             {% for lot in active_lots %}

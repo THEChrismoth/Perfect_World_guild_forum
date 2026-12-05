@@ -1,4 +1,5 @@
 from datetime import timedelta
+from unittest.mock import patch
 
 from django.contrib.auth.models import Group, Permission, User
 from django.test import TestCase, override_settings
@@ -50,6 +51,35 @@ class AuctionTestCase(TestCase):
 
 
 class BidTests(AuctionTestCase):
+    def test_scheduled_lot_opens_at_start(self):
+        start = timezone.now() + timedelta(minutes=15)
+        self.lot.start_date = start
+        self.lot.save(update_fields=['start_date'])
+        url = self.lot.get_absolute_url()
+        state_url = reverse('auction:lot_state', args=[self.lot.slug])
+        self.client.force_login(self.alice)
+
+        with patch('auction.models.timezone.now', return_value=start - timedelta(microseconds=1)):
+            page = self.client.get(url)
+            self.assertContains(page, 'Приём ставок начнётся')
+            self.assertNotContains(page, 'id="id_bid_amount"')
+            self.assertEqual(self.client.get(state_url).json()['phase'], 'scheduled')
+            self.client.post(url, {'bid_amount': 15})
+            self.lot.refresh_from_db()
+            self.assertEqual(self.lot.current_price, 10)
+            self.assertEqual(self.alice.profile.get_available_points(), 100)
+            self.assertFalse(self.lot.bids.exists())
+            self.assertFalse(self.lot.transactions.exists())
+
+        with patch('auction.models.timezone.now', return_value=start):
+            self.assertContains(self.client.get(url), 'id="id_bid_amount"')
+            self.assertEqual(self.client.get(state_url).json()['phase'], 'open')
+            self.client.post(url, {'bid_amount': 15})
+            self.assertTrue(self.lot.bids.get(bidder=self.alice).is_frozen)
+
+        with patch('auction.models.timezone.now', return_value=self.lot.end_date):
+            self.assertFalse(self.lot.can_bid)
+
     def test_bid_freezes_points(self):
         self.bid(self.alice, 15)
 

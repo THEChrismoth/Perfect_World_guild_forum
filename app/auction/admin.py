@@ -223,6 +223,12 @@ class AuctionLotAdmin(NoRelatedPopupsMixin, admin.ModelAdmin):
         )
         lot.current_price = lot.initial_price
         try:
+            start = datetime_local_field(required=False).clean(data.get('start_date', ''))
+            if start:
+                lot.start_date = start
+        except forms.ValidationError:
+            pass
+        try:
             lot.end_date = datetime_local_field(required=False).clean(data.get('end_date', ''))
         except forms.ValidationError:
             lot.end_date = None

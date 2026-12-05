@@ -15,9 +15,13 @@
             <span class="ac-muted">старт {{ lot.initial_price }} ⭐</span>
         </div>
         <div class="ac-card-meta">
-            <span class="ac-timer" {% if lot.end_date %}data-countdown="{{ lot.end_date|date:'U' }}000"{% endif %}>
-                {% ga_icon "clock" %}<span data-countdown-text>{% if lot.end_date %}{{ lot.end_date|timeuntil }}{% else %}без срока{% endif %}</span>
-            </span>
+            {% if lot.bidding_phase == 'scheduled' %}
+                <span class="ac-timer">{% ga_icon "clock" %}Начало {{ lot.start_date|date:"d.m в H:i" }}</span>
+            {% else %}
+                <span class="ac-timer" {% if lot.end_date %}data-countdown="{{ lot.end_date|date:'U' }}000"{% endif %}>
+                    {% ga_icon "clock" %}<span data-countdown-text>{% if lot.end_date %}{{ lot.end_date|timeuntil }}{% else %}без срока{% endif %}</span>
+                </span>
+            {% endif %}
             <span class="ac-muted" title="Ставок">{% ga_icon "gavel" %}{% if preview %}{{ bids_count|default:0 }}{% else %}{{ lot.bids_num|default:0 }}{% endif %}</span>
         </div>
     </div>

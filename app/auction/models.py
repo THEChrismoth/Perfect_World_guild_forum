@@ -103,18 +103,26 @@ class AuctionLot(models.Model):
         return self.status == 'active'
 
     @property
-    def can_bid(self):
-        """Проверить, открыт ли лот для ставок по статусу и времени окончания."""
+    def bidding_phase(self):
+        """Определить состояние торгов по статусу лота и границам приёма ставок."""
         if self.status != 'active':
-            return False
-        if self.end_date and timezone.now() >= self.end_date:
-            return False
-        return True
+            return self.status
+        now = timezone.now()
+        if self.end_date and now >= self.end_date:
+            return 'expired'
+        if now < self.start_date:
+            return 'scheduled'
+        return 'open'
+
+    @property
+    def can_bid(self):
+        """Проверить, открыт ли приём ставок."""
+        return self.bidding_phase == 'open'
 
     @property
     def is_time_expired(self):
         """Проверить, истекло ли плановое время (но админ еще не завершил)."""
-        return self.status == 'active' and self.end_date and timezone.now() >= self.end_date
+        return self.bidding_phase == 'expired'
 
     @property
     def winners_count(self):
