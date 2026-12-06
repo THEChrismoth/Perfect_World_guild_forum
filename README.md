@@ -14,7 +14,7 @@
 </p>
 
 <p>
-  <a href="https://demo.thechrismoth.ru"><b>Демо</b></a> ·
+  <a href="https://pw-guild-demo.onrender.com"><b>Демо</b></a> ·
   <a href="#возможности">Возможности</a> ·
   <a href="#установка">Установка</a> ·
   <a href="#первая-настройка">Первая настройка</a> ·
