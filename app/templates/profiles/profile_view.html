@@ -25,6 +25,8 @@
         <div class="pf-side">
             <a href="{% url 'profile_edit' %}" class="ui-btn ui-btn-secondary">{% ga_icon "pencil" %}Редактировать</a>
         </div>
+    {% elif can_message %}
+        <div class="pf-side"><a href="{% url 'messaging:compose' profile_user.pk %}" class="ui-btn ui-btn-secondary">{% ga_icon 'message' %}Написать</a></div>
     {% endif %}
 </section>
 
@@ -60,8 +62,7 @@
                         <h3 class="pf-group-title">Атака</h3>
                         <dl>
                             <div><dt>Показатель атаки</dt><dd>{{ gear.pa }}</dd></div>
-                            <div><dt>Физ. / маг. атака</dt><dd>{{ gear.fa }} / {{ gear.ma }}</dd></div>
-                            <div><dt>Физ. / маг. пробив</dt><dd>{{ gear.physical_pierce }} / {{ gear.magic_pierce }}</dd></div>
+                            {% include 'profiles/includes/attack_rows.html' %}
                         </dl>
                     </div>
                     <div class="pf-group">
@@ -81,7 +82,8 @@
 
 {% include 'profiles/includes/points_card.html' %}
 
-{% if is_owner and ts_enabled and ts_is_guild_member %}
-    {% include 'teamspeak/profile_card.html' %}
+{% if is_owner and ts_is_guild_member %}
+    {% if demo_mode %}{% include 'demo/teamspeak_card.html' %}
+    {% elif ts_enabled %}{% include 'teamspeak/profile_card.html' %}{% endif %}
 {% endif %}
 {% endblock %}

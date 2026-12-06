@@ -1,12 +1,17 @@
-"""Капча DDoS-Guard (dCAPTCHA): https://ddos-guard.ru/tutorials/captcha/integration
+"""Серверная проверка токенов капчи DDoS-Guard (dCAPTCHA).
 
 На странице виджет добавляет в форму скрытое поле ddg-captcha-token. Сервер проверяет токен
 POST-запросом на /siteverify с приватным ключом. Токен одноразовый.
+Документация: https://ddos-guard.ru/tutorials/captcha/integration
 """
+
 import json
 import logging
 import urllib.error
 import urllib.request
+
+from journals.errors import record_issue
+from journals.models import ErrorEntry
 
 from .models import SiteSettings
 
@@ -26,16 +31,25 @@ CONFIG_ERRORS = {'missing-input-secret', 'invalid-input-secret', 'bad-request'}
 
 
 def verify_captcha(token, site_settings=None):
-    """Проверяет токен капчи. Возвращает текст ошибки для пользователя или None, если проверка пройдена.
+    """Проверить одноразовый токен капчи на стороне сервиса.
 
     Если сервис капчи недоступен, пользователь не пропускается: иначе бот мог бы
     проходить регистрацию, пока сервис не отвечает.
+
+    Args:
+        token: Токен виджета из отправленной формы.
+        site_settings: Настройки сайта; по умолчанию загружаются из базы.
+
+    Returns:
+        None при успешной проверке либо безопасный текст ошибки для пользователя.
     """
     site_settings = site_settings or SiteSettings.load()
     if not token:
         return ERROR_MESSAGES['missing-input-response']
 
-    body = json.dumps({'response': token, 'private_key': site_settings.get_captcha_private_key()}).encode()
+    body = json.dumps(
+        {'response': token, 'private_key': site_settings.get_captcha_private_key()}
+    ).encode()
     request = urllib.request.Request(
         VERIFY_URL, data=body, method='POST', headers={'Content-Type': 'application/json'}
     )
@@ -43,6 +57,7 @@ def verify_captcha(token, site_settings=None):
         with urllib.request.urlopen(request, timeout=TIMEOUT) as response:
             data = json.loads(response.read() or b'{}')
     except (urllib.error.URLError, TimeoutError, ValueError) as error:
+        record_issue(ErrorEntry.Issue.CAPTCHA_NETWORK)
         logger.warning('Капча DDoS-Guard недоступна: %s', error)
         return 'Не удалось проверить капчу — сервис временно недоступен. Попробуйте через минуту'
 
@@ -51,6 +66,7 @@ def verify_captcha(token, site_settings=None):
 
     codes = data.get('error-codes') or []
     if CONFIG_ERRORS.intersection(codes):
+        record_issue(ErrorEntry.Issue.CAPTCHA_CONFIG)
         logger.error('Капча DDoS-Guard: ошибка настройки ключей %s', codes)
         return 'Капча настроена неверно. Сообщите администратору сайта'
     for code in codes:

@@ -20,6 +20,10 @@ db.sqlite3
 media/
 /static/
 /backups/
+/secrets/
 
 # Данные незавершенной установки (guild setup).
 .guild-setup.json
+
+# Ревизия, успешно запущенная через guild.
+.guild-deployed-revision

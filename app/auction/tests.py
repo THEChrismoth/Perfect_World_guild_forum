@@ -1,6 +1,7 @@
 from datetime import timedelta
+from unittest.mock import patch
 
-from django.contrib.auth.models import Group, User
+from django.contrib.auth.models import Group, Permission, User
 from django.test import TestCase, override_settings
 from django.urls import reverse
 from django.utils import timezone
@@ -33,10 +34,14 @@ class AuctionTestCase(TestCase):
 
     def bid(self, user, amount):
         self.client.force_login(user)
-        return self.client.post(reverse('auction:lot_detail', args=[self.lot.slug]), {'bid_amount': amount})
+        return self.client.post(
+            reverse('auction:lot_detail', args=[self.lot.slug]), {'bid_amount': amount}
+        )
 
     def expire_lot(self):
-        AuctionLot.objects.filter(pk=self.lot.pk).update(end_date=timezone.now() - timedelta(seconds=1))
+        AuctionLot.objects.filter(pk=self.lot.pk).update(
+            end_date=timezone.now() - timedelta(seconds=1)
+        )
         self.lot.refresh_from_db()
 
     def finish_lot(self, **kwargs):
@@ -46,13 +51,46 @@ class AuctionTestCase(TestCase):
 
 
 class BidTests(AuctionTestCase):
+    def test_scheduled_lot_opens_at_start(self):
+        start = timezone.now() + timedelta(minutes=15)
+        self.lot.start_date = start
+        self.lot.save(update_fields=['start_date'])
+        url = self.lot.get_absolute_url()
+        state_url = reverse('auction:lot_state', args=[self.lot.slug])
+        self.client.force_login(self.alice)
+
+        with patch('auction.models.timezone.now', return_value=start - timedelta(microseconds=1)):
+            page = self.client.get(url)
+            self.assertContains(page, 'Приём ставок начнётся')
+            self.assertNotContains(page, 'id="id_bid_amount"')
+            self.assertEqual(self.client.get(state_url).json()['phase'], 'scheduled')
+            self.client.post(url, {'bid_amount': 15})
+            self.lot.refresh_from_db()
+            self.assertEqual(self.lot.current_price, 10)
+            self.assertEqual(self.alice.profile.get_available_points(), 100)
+            self.assertFalse(self.lot.bids.exists())
+            self.assertFalse(self.lot.transactions.exists())
+
+        with patch('auction.models.timezone.now', return_value=start):
+            self.assertContains(self.client.get(url), 'id="id_bid_amount"')
+            self.assertEqual(self.client.get(state_url).json()['phase'], 'open')
+            self.client.post(url, {'bid_amount': 15})
+            self.assertTrue(self.lot.bids.get(bidder=self.alice).is_frozen)
+
+        with patch('auction.models.timezone.now', return_value=self.lot.end_date):
+            self.assertFalse(self.lot.can_bid)
+
     def test_bid_freezes_points(self):
         self.bid(self.alice, 15)
 
         self.lot.refresh_from_db()
         self.assertEqual(self.lot.current_price, 15)
         self.assertEqual(self.alice.profile.get_available_points(), 85)
-        self.assertTrue(PointsTransaction.objects.filter(user=self.alice, transaction_type='freeze', amount=15).exists())
+        self.assertTrue(
+            PointsTransaction.objects.filter(
+                user=self.alice, transaction_type='freeze', amount=15
+            ).exists()
+        )
 
     def test_bid_below_minimum_rejected(self):
         self.bid(self.alice, 14)
@@ -145,7 +183,9 @@ class AuctionEndTests(AuctionTestCase):
         self.assertEqual(self.bob.profile.spent_points, 20)
         self.alice.profile.refresh_from_db()
         self.assertEqual(self.alice.profile.activity_points, 100)
-        self.assertTrue(Notification.objects.filter(user=self.bob, notification_type='auction_win').exists())
+        self.assertTrue(
+            Notification.objects.filter(user=self.bob, notification_type='auction_win').exists()
+        )
 
     def test_end_is_processed_once(self):
         self.bid(self.alice, 15)
@@ -210,7 +250,9 @@ class AuctionAccessTests(AuctionTestCase):
         outsider = User.objects.create_user('outsider', password='pass')
         self.client.force_login(outsider)
         self.assertEqual(self.client.get(reverse('auction:auction_index')).status_code, 403)
-        self.assertEqual(self.client.get(reverse('auction:lot_detail', args=[self.lot.slug])).status_code, 403)
+        self.assertEqual(
+            self.client.get(reverse('auction:lot_detail', args=[self.lot.slug])).status_code, 403
+        )
 
 
 class LotAdminTests(AuctionTestCase):
@@ -219,21 +261,77 @@ class LotAdminTests(AuctionTestCase):
         self.admin = User.objects.create_superuser('boss', 'boss@example.com', 'pass')
         self.client.force_login(self.admin)
 
+    def test_read_only_staff_cannot_finish_or_cancel_lots(self):
+        viewer = User.objects.create_user('viewer', is_staff=True)
+        viewer.user_permissions.add(Permission.objects.get(codename='view_auctionlot'))
+        self.client.force_login(viewer)
+        detail = self.client.get(reverse('admin:auction_auctionlot_change', args=[self.lot.pk]))
+        listing = self.client.get(reverse('admin:auction_auctionlot_changelist'))
+
+        for route, action in (
+            ('auction_end_auction', 'force_end_auction'),
+            ('auction_cancel_auction', 'cancel_selected_auctions'),
+        ):
+            with self.subTest(action=action):
+                url = reverse(f'admin:{route}', args=[self.lot.pk])
+                self.assertNotContains(detail, url)
+                self.assertNotContains(listing, f'value="{action}"')
+                self.assertEqual(self.client.get(url).status_code, 403)
+                self.assertEqual(self.client.post(url, {'winner_id': ''}).status_code, 403)
+                self.lot.refresh_from_db()
+                self.assertEqual(self.lot.status, 'active')
+
+    def test_staff_with_change_permission_can_manage_lots(self):
+        editor = User.objects.create_user('editor', is_staff=True)
+        editor.user_permissions.add(Permission.objects.get(codename='change_auctionlot'))
+        self.client.force_login(editor)
+        listing = self.client.get(reverse('admin:auction_auctionlot_changelist'))
+        self.assertContains(listing, 'value="force_end_auction"')
+        self.assertContains(listing, 'value="cancel_selected_auctions"')
+
+        for route, status in (
+            ('auction_end_auction', 'ended'),
+            ('auction_cancel_auction', 'cancelled'),
+        ):
+            with self.subTest(route=route):
+                lot = AuctionLot.objects.create(name=route, initial_price=10)
+                url = reverse(f'admin:{route}', args=[lot.pk])
+                self.assertEqual(self.client.get(url).status_code, 200)
+                self.assertEqual(self.client.post(url, {'winner_id': ''}).status_code, 302)
+                lot.refresh_from_db()
+                self.assertEqual(lot.status, status)
+
     def test_create_lot_with_single_datetime_fields(self):
-        response = self.client.post(reverse('admin:auction_auctionlot_add'), {
-            'name': 'Опал', 'description': '', 'initial_price': 10, 'min_step': 5,
-            'start_date': '2026-11-03T12:00', 'end_date': '2099-11-06T12:00',
-        })
+        response = self.client.post(
+            reverse('admin:auction_auctionlot_add'),
+            {
+                'name': 'Опал',
+                'description': '',
+                'initial_price': 10,
+                'min_step': 5,
+                'start_date': '2026-11-03T12:00',
+                'end_date': '2099-11-06T12:00',
+            },
+        )
 
         self.assertEqual(response.status_code, 302)
         lot = AuctionLot.objects.get(name='Опал')
-        self.assertEqual(timezone.localtime(lot.end_date).strftime('%Y-%m-%d %H:%M'), '2099-11-06 12:00')
+        self.assertEqual(
+            timezone.localtime(lot.end_date).strftime('%Y-%m-%d %H:%M'), '2099-11-06 12:00'
+        )
 
     def test_end_date_required(self):
-        response = self.client.post(reverse('admin:auction_auctionlot_add'), {
-            'name': 'Опал', 'description': '', 'initial_price': 10, 'min_step': 5,
-            'start_date': '2026-11-03T12:00', 'end_date': '',
-        })
+        response = self.client.post(
+            reverse('admin:auction_auctionlot_add'),
+            {
+                'name': 'Опал',
+                'description': '',
+                'initial_price': 10,
+                'min_step': 5,
+                'start_date': '2026-11-03T12:00',
+                'end_date': '',
+            },
+        )
 
         self.assertEqual(response.status_code, 200)
         self.assertFalse(AuctionLot.objects.filter(name='Опал').exists())
@@ -253,9 +351,16 @@ class LotAdminTests(AuctionTestCase):
         from django.core.files.uploadedfile import SimpleUploadedFile
 
         image = SimpleUploadedFile('lot.png', b'\x89PNG\r\n\x1a\n', content_type='image/png')
-        response = self.client.post(reverse('admin:auction_lot_preview'), {
-            'name': 'Пряжа времени', 'initial_price': '25', 'min_step': '5', 'end_date': '', 'image': image,
-        })
+        response = self.client.post(
+            reverse('admin:auction_lot_preview'),
+            {
+                'name': 'Пряжа времени',
+                'initial_price': '25',
+                'min_step': '5',
+                'end_date': '',
+                'image': image,
+            },
+        )
 
         self.assertContains(response, 'Пряжа времени')
         self.assertContains(response, 'data:image/png;base64,')
@@ -271,10 +376,14 @@ class BiddingFlowTests(AuctionTestCase):
         notification = Notification.objects.get(user=self.alice, title='⚠️ Вашу ставку перебили')
         self.assertIn('15 ⭐', notification.message)
         self.assertIn('20 ⭐', notification.message)
-        self.assertFalse(Notification.objects.filter(user=self.bob, title='⚠️ Вашу ставку перебили').exists())
+        self.assertFalse(
+            Notification.objects.filter(user=self.bob, title='⚠️ Вашу ставку перебили').exists()
+        )
 
     def test_late_bid_extends_auction(self):
-        AuctionLot.objects.filter(pk=self.lot.pk).update(end_date=timezone.now() + timedelta(minutes=2))
+        AuctionLot.objects.filter(pk=self.lot.pk).update(
+            end_date=timezone.now() + timedelta(minutes=2)
+        )
 
         self.bid(self.alice, 15)
 
@@ -288,7 +397,8 @@ class BiddingFlowTests(AuctionTestCase):
 
         # Торги уже продлевали почти до предела: следующая ставка дотягивает только до него.
         AuctionLot.objects.filter(pk=self.lot.pk).update(
-            original_end_date=planned_end - timedelta(minutes=28), end_date=planned_end)
+            original_end_date=planned_end - timedelta(minutes=28), end_date=planned_end
+        )
         self.bid(self.alice, 15)
         self.lot.refresh_from_db()
         self.assertEqual(self.lot.end_date, planned_end + timedelta(minutes=2))
@@ -303,10 +413,18 @@ class BiddingFlowTests(AuctionTestCase):
         AuctionLot.objects.filter(pk=self.lot.pk).update(original_end_date=timezone.now())
         self.client.force_login(admin)
 
-        self.client.post(reverse('admin:auction_auctionlot_change', args=[self.lot.pk]), {
-            'name': self.lot.name, 'description': '', 'initial_price': 10, 'min_step': 5,
-            'start_date': '2026-11-01T12:00', 'end_date': '2099-01-01T12:00', 'status': 'active',
-        })
+        self.client.post(
+            reverse('admin:auction_auctionlot_change', args=[self.lot.pk]),
+            {
+                'name': self.lot.name,
+                'description': '',
+                'initial_price': 10,
+                'min_step': 5,
+                'start_date': '2026-11-01T12:00',
+                'end_date': '2099-01-01T12:00',
+                'status': 'active',
+            },
+        )
 
         self.lot.refresh_from_db()
         self.assertEqual(self.lot.end_date.year, 2099)
@@ -350,7 +468,9 @@ class AutoFinishTests(AuctionTestCase):
         self.assertEqual(finish_expired_lots(), (0, 1))
         finish_expired_lots()
 
-        self.assertEqual(Notification.objects.filter(user=admin, title=PAYMENT_PROBLEM_TITLE).count(), 1)
+        self.assertEqual(
+            Notification.objects.filter(user=admin, title=PAYMENT_PROBLEM_TITLE).count(), 1
+        )
         self.lot.refresh_from_db()
         self.assertEqual(self.lot.status, 'active')
 

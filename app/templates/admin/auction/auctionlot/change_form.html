@@ -8,7 +8,7 @@
 
 {% block object-tools-items %}
     {{ block.super }}
-    {% if original and original.status == 'active' %}
+    {% if has_change_permission and original and original.status == 'active' %}
         <li>
             <a href="{% url 'admin:auction_end_auction' original.id %}" class="btn btn-success">🏆 Завершить аукцион</a>
         </li>

@@ -1,0 +1,90 @@
+{% extends 'base.html' %}
+{% load static ga_admin %}
+
+{% block title %}Арена Авроры — {{ site_settings.site_name }}{% endblock %}
+{% block extra_css %}
+    <link rel="stylesheet" href="{% static 'profiles/css/profile.css' %}">
+{% endblock %}
+
+{% block content %}
+<header class="ui-page-head">
+    <div>
+        <h1 class="ui-page-title">Арена Авроры</h1>
+        <p class="ui-page-sub">Соклановцы, которые ищут напарников.</p>
+    </div>
+    <form method="post" action="{% url 'arena_preference' %}{% querystring page=None %}" class="arena-preference">
+        {% csrf_token %}
+        <label><input type="checkbox" name="looking_for_arena"{% if request.user.profile.looking_for_arena %} checked{% endif %}> Ищу команду на арену</label>
+        <button type="submit" class="ui-btn ui-btn-secondary ui-btn-sm">Сохранить</button>
+    </form>
+</header>
+
+<form method="get" class="ui-card arena-filters" aria-label="Поиск игроков">
+    {% include 'profiles/includes/field.html' with field=form.q %}
+    <div class="ui-field arena-class-field">
+        <span class="ui-label" id="arena-class-label">Классы</span>
+        <details class="arena-class-picker">
+            <summary class="ui-input" aria-labelledby="arena-class-label arena-selected-classes"><span id="arena-selected-classes">{{ form.class_summary }}</span>{% ga_icon 'chevron-down' %}</summary>
+            <div class="arena-class-options" role="group" aria-labelledby="arena-class-label">{{ form.classes }}</div>
+        </details>
+        {% if form.classes.errors %}<span class="ui-error">{{ form.classes.errors|join:" " }}</span>{% endif %}
+    </div>
+    {% include 'profiles/includes/field.html' with field=form.min_pa %}
+    {% include 'profiles/includes/field.html' with field=form.min_pz %}
+    <div class="ui-page-actions">
+        <button class="ui-btn ui-btn-primary" type="submit">{% ga_icon 'search' %}Найти</button>
+        {% if filtered %}<a class="ui-btn ui-btn-secondary" href="{% url 'arena_list' %}">Сбросить</a>{% endif %}
+    </div>
+</form>
+
+{% if page %}
+<div class="arena-grid">
+    {% for player in page %}
+    <article class="ui-card arena-player">
+        <header class="arena-player-head">
+            <span class="arena-icon" aria-hidden="true">
+                {% if player.profile.get_icon_url %}<img src="{{ player.profile.get_icon_url }}" alt="">{% else %}{% ga_icon 'users' %}{% endif %}
+            </span>
+            <h2 class="ui-card-title"><a href="{% url 'profile_view' player.username %}">{{ player.username }}</a></h2>
+            <span class="ui-badge ui-badge-muted arena-class">{{ player.profile.get_player_class_display|default:'Без класса' }}</span>
+        </header>
+        {% with gear=player.arena_sets.0 %}
+            {% if gear and not gear.is_empty %}
+                <dl class="arena-stats" aria-label="Характеристики основного сета">
+                    <div><dt title="Показатель атаки">ПА</dt><dd>{{ gear.pa }}</dd></div>
+                    <div><dt title="Показатель защиты">ПЗ</dt><dd>{{ gear.pz }}</dd></div>
+                    <div><dt title="Здоровье">ХП</dt><dd>{{ gear.hp }}</dd></div>
+                    <div><dt title="Бонус уровня">БУ</dt><dd>{{ gear.bu }}</dd></div>
+                    <div><dt title="Боевой дух">БД</dt><dd>{{ gear.bd }}</dd></div>
+                </dl>
+            {% else %}
+                <p class="pf-empty">Характеристики основного сета пока не заполнены.</p>
+            {% endif %}
+        {% endwith %}
+        {% if player.pk != request.user.pk %}
+            <a class="ui-btn ui-btn-secondary ui-btn-sm arena-contact" href="{% url 'messaging:compose' player.pk %}" aria-label="Написать игроку {{ player.username }}">{% ga_icon 'message' %}Написать</a>
+        {% endif %}
+    </article>
+    {% endfor %}
+</div>
+{% if page.has_other_pages %}
+<nav class="ui-page-actions arena-pages" aria-label="Страницы игроков">
+    {% if page.has_previous %}<a class="ui-btn ui-btn-secondary" href="{% querystring page=page.previous_page_number %}">← Назад</a>{% endif %}
+    <span>{{ page.number }} / {{ page.paginator.num_pages }}</span>
+    {% if page.has_next %}<a class="ui-btn ui-btn-secondary" href="{% querystring page=page.next_page_number %}">Далее →</a>{% endif %}
+</nav>
+{% endif %}
+{% elif not form.errors %}
+<section class="ui-card ui-empty">
+    <span class="ui-empty-icon">{% ga_icon 'users' %}</span>
+    {% if filtered %}
+    <h2 class="ui-empty-title">По вашему запросу никого не найдено</h2>
+    <p class="ui-empty-text">Измените фильтры или сбросьте их, чтобы увидеть всех доступных игроков.</p>
+    {% else %}
+    <h2 class="ui-empty-title">Пока никто не ищет команду</h2>
+    <p class="ui-empty-text">Поставьте галочку «Ищу команду на арену» и сохраните, чтобы добавить свою карточку.</p>
+    {% endif %}
+</section>
+{% endif %}
+<script src="{% static 'profiles/js/arena_classes.js' %}" defer></script>
+{% endblock %}

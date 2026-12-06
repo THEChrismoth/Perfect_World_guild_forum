@@ -1,0 +1,40 @@
+{% extends 'base.html' %}
+{% load static %}
+
+{% block title %}Пуш-уведомления · {{ site_settings.site_name }}{% endblock %}
+
+{% block content %}
+<header class="ui-page-head">
+    <div>
+        <h1 class="ui-page-title">Пуш-уведомления</h1>
+        <p class="ui-page-sub">Получайте уведомления сайта, даже когда он закрыт.</p>
+    </div>
+    <a class="ui-btn ui-btn-secondary ui-btn-sm" href="{% url 'notifications:notification_list' %}">← Все уведомления</a>
+</header>
+
+<div class="ui-stack">
+    <section class="ui-card ui-stack" aria-labelledby="push-device-title"
+             {% if push_public_key %}data-push-settings data-public-key="{{ push_public_key }}"
+             data-subscription-url="{% url 'notifications:push_subscription' %}"
+             data-worker-url="{% url 'push_worker' %}"{% endif %}>
+        <h2 class="ui-card-title" id="push-device-title">Это устройство</h2>
+        {% if push_public_key %}
+            {% csrf_token %}
+            <p class="ui-page-sub" data-push-status role="status" aria-live="polite">Проверяем поддержку уведомлений…</p>
+            <noscript><p class="ui-page-sub">Для настройки уведомлений включите JavaScript.</p></noscript>
+            <div data-push-actions hidden>
+                <button class="ui-btn ui-btn-primary" type="button" data-push-button></button>
+            </div>
+        {% else %}
+            <p class="ui-page-sub">Пуш-уведомления пока недоступны на этом сайте.</p>
+        {% endif %}
+        <p class="ui-page-sub">На экране блокировки появится только сообщение о новом уведомлении. Содержание доступно после входа на сайт.</p>
+    </section>
+
+    <section class="ui-card ui-stack" aria-labelledby="push-ios-title">
+        <h2 class="ui-card-title" id="push-ios-title">iPhone и iPad</h2>
+        <p class="ui-page-sub">На iOS и iPadOS 16.4 и новее откройте сайт в Safari, нажмите <strong>Поделиться → На экран «Домой»</strong>, затем откройте сайт с новой иконки и включите пуш-уведомления в этом разделе.</p>
+    </section>
+</div>
+{% if push_public_key %}<script src="{% static 'notification/js/push_settings.js' %}" defer></script>{% endif %}
+{% endblock %}

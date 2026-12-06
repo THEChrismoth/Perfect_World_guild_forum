@@ -1,0 +1,20 @@
+{% extends 'base.html' %}
+{% load static ga_admin %}
+{% block title %}Главная · {{ site_settings.site_name }}{% endblock %}
+{% block extra_css %}<link rel="stylesheet" href="{% static 'core/css/home.css' %}">{% endblock %}
+{% block content %}
+<div class="hd-page">
+    <header class="ui-page-head hd-head"><div><p class="hd-eyebrow">{{ today|date:'l, d E' }} · {{ site_settings.site_name }}</p><h1 class="ui-page-title">Добро пожаловать, {{ user.username }}</h1><p class="ui-page-sub">Ваш профиль, заявка и общение с гильдией.</p></div>{% if quick_actions %}<div class="ui-page-actions">{% for action in quick_actions %}<a class="ui-btn ui-btn-secondary" href="{{ action.url }}">{% ga_icon action.icon %}{{ action.label }}</a>{% endfor %}</div>{% endif %}</header>
+    <div class="hd-candidate-grid">
+        <section class="ui-card"><div class="ui-card-head"><h2 class="ui-card-title">Ваш путь в гильдию</h2><span class="ui-badge ui-badge-muted">Кандидат</span></div>
+            {% if my_application %}<h3 class="hd-candidate-status">{{ my_application.get_status_display }}</h3><p class="hd-muted">Заявка от {{ my_application.created_at|date:'d.m.Y' }}. Решение и дальнейшие шаги появятся в истории заявок.</p><a class="ui-btn ui-btn-primary" href="{% url 'reception:my_applications' %}">Мои заявки</a>
+            {% elif profile_ready %}<h3 class="hd-candidate-status">Готовы познакомиться?</h3><p class="hd-muted">Расскажите о своих планах и подайте заявку на вступление.</p><a class="ui-btn ui-btn-primary" href="{% url 'reception:application_form' %}">Подать заявку</a>
+            {% else %}<h3 class="hd-candidate-status">Начните с профиля</h3><p class="hd-muted">Выберите класс и заполните характеристики персонажа — они попадут в заявку автоматически.</p><a class="ui-btn ui-btn-primary" href="{% url 'profile_edit' %}">Заполнить профиль</a>{% endif %}
+        </section>
+        <section class="ui-card"><h2 class="ui-card-title">Профиль персонажа</h2><div class="hd-person"><span class="hd-person-avatar">{% if profile.avatar %}<img src="{{ profile.avatar.url }}" alt="">{% else %}{{ user.username|first|upper }}{% endif %}</span><div><strong>{{ user.username }}</strong><p class="hd-muted">{{ profile.get_player_class_display|default:'Класс ещё не выбран' }}</p></div></div><a class="ui-btn ui-btn-secondary" href="{% url 'profile_edit' %}">Редактировать профиль</a></section>
+    </div>
+    <section class="ui-card hd-discussions"><div class="ui-card-head"><h2 class="ui-card-title">Последние обсуждения</h2><a class="ui-card-link" href="{% url 'index' %}">Форум →</a></div>
+        {% for topic in topics %}<a class="hd-topic" href="{% url 'topic_detail' topic.slug %}"><span class="hd-topic-icon">{% ga_icon 'message' %}</span><div class="hd-topic-copy"><strong>{{ topic.title }}</strong><p>{{ topic.subcategory.title }} · {{ topic.author.username }} · {{ topic.last_activity|date:'d.m H:i' }}</p></div><span class="hd-replies" title="Сообщений">{{ topic.posts_total }}</span></a>{% empty %}<div class="hd-empty"><h3>Здесь будут новости общения</h3><p>Новые темы из доступных вам разделов появятся на главной.</p><a class="ui-btn ui-btn-secondary" href="{% url 'index' %}">Перейти на форум</a></div>{% endfor %}
+    </section>
+</div>
+{% endblock %}

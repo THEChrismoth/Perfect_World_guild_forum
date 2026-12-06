@@ -13,8 +13,9 @@
         <nav class="ac-crumbs" aria-label="Путь"><a href="{% url 'auction:auction_index' %}">Аукцион</a>{% ga_icon "chevron-right" %}<span>Лот</span></nav>
         <h1 class="ui-page-title">{{ lot.name }}</h1>
         <p class="ui-page-sub">
-            {% if lot.status == 'active' and not time_expired %}<span class="ui-badge ui-badge-success">Идут торги</span>
-            {% elif lot.status == 'active' %}<span class="ui-badge ui-badge-warning">Итоги подводятся</span>
+            {% if phase == 'scheduled' %}<span class="ui-badge ui-badge-muted">Ожидает начала</span>
+            {% elif phase == 'open' %}<span class="ui-badge ui-badge-success">Идут торги</span>
+            {% elif phase == 'expired' %}<span class="ui-badge ui-badge-warning">Итоги подводятся</span>
             {% elif lot.status == 'ended' %}<span class="ui-badge ui-badge-muted">Завершён</span>
             {% else %}<span class="ui-badge ui-badge-danger">Отменён</span>{% endif %}
         </p>
@@ -51,7 +52,7 @@
                 <div><dt>Ставок</dt><dd>{{ bids|length }}</dd></div>
                 <div><dt>Окончание</dt><dd>{{ lot.end_date|date:"d.m H:i"|default:"—" }}</dd></div>
             </dl>
-            {% if lot.status == 'active' and lot.end_date %}
+            {% if phase == 'open' and lot.end_date %}
                 <div class="ac-timer ac-timer-lg" data-countdown="{{ lot.end_date|date:'U' }}000">
                     {% ga_icon "clock" %}<span>До конца торгов:</span><strong data-countdown-text>{{ lot.end_date|timeuntil }}</strong>
                 </div>
@@ -60,7 +61,9 @@
         </section>
 
         <section class="ui-card">
-            {% if lot.status == 'active' and time_expired %}
+            {% if phase == 'scheduled' %}
+                <div class="ac-note">{% ga_icon "clock" %}<div>Приём ставок начнётся <strong>{{ lot.start_date|date:"d.m.Y в H:i" }}</strong>.</div></div>
+            {% elif phase == 'expired' %}
                 <div class="ac-note">{% ga_icon "clock" %}<div><strong>Торги закончились.</strong> Итоги подводятся автоматически — обычно в течение минуты: лидер платит, остальным очки возвращаются.</div></div>
             {% elif lot.status == 'active' and user_frozen_bid %}
                 <div class="ac-note ac-note-success">{% ga_icon "check" %}<div><strong>Вы лидер — {{ user_frozen_bid.bid_amount }} ⭐.</strong> Очки заморожены до конца торгов. Если вас перебьют, придёт уведомление и очки вернутся.</div></div>
@@ -129,7 +132,7 @@
         <div class="ui-empty">
             <span class="ui-empty-icon">{% ga_icon "gavel" %}</span>
             <p class="ui-empty-title">Ставок пока нет</p>
-            <p class="ui-empty-text">Сделайте первую — от {{ lot.initial_price|add:lot.min_step }} ⭐.</p>
+            {% if phase == 'open' %}<p class="ui-empty-text">Сделайте первую — от {{ lot.initial_price|add:lot.min_step }} ⭐.</p>{% endif %}
         </div>
     {% endif %}
 </section>
@@ -185,7 +188,7 @@
         fetch('{% url "auction:lot_state" slug=lot.slug %}', {headers: {'X-Requested-With': 'fetch'}})
             .then(function (response) { return response.json(); })
             .then(function (state) {
-                if (state.status !== 'active') { window.location.reload(); return; }
+                if (state.phase !== '{{ phase }}') { window.location.reload(); return; }
                 if (timer && state.end) timer.dataset.countdown = state.end;
                 if (state.price !== price || state.bids !== bids) update.hidden = false;
                 // После окончания спрашиваем чаще, чтобы сразу показать итоги.

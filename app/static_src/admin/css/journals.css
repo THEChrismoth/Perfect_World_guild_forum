@@ -1,0 +1,73 @@
+.app-journals .ga-journal-row-meta {
+    display: none;
+}
+
+.app-journals #result_list .field-location,
+.app-journals #result_list .field-target,
+.app-journals #result_list .field-actor_display {
+    overflow-wrap: anywhere;
+}
+
+.app-journals .readonly {
+    overflow-wrap: anywhere;
+}
+
+@media (max-width: 767px) {
+    .app-journals #changelist #toolbar #changelist-search > div:first-child {
+        display: flex;
+        align-items: center;
+        flex-wrap: wrap;
+        gap: 8px;
+    }
+
+    .app-journals #changelist #toolbar #searchbar {
+        flex: 1;
+        width: 0;
+        min-width: 0;
+    }
+
+    .app-journals #changelist #toolbar .small.quiet {
+        flex-basis: 100%;
+    }
+
+    .app-journals #changelist .actions {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 8px;
+    }
+
+    .app-journals #changelist .actions select {
+        max-width: 100%;
+        margin: 0;
+    }
+
+    .app-journals #result_list {
+        width: 100%;
+        table-layout: fixed;
+    }
+
+    .app-journals #result_list .action-checkbox,
+    .app-journals #result_list .action-checkbox-column {
+        width: 32px;
+    }
+
+    .app-journals #result_list th:not(.column-action_summary, .column-issue_summary, .action-checkbox-column, .field-action_summary, .field-issue_summary),
+    .app-journals #result_list td:not(.action-checkbox, .field-action_summary, .field-issue_summary) {
+        display: none;
+    }
+
+    .app-journals #result_list .field-action_summary,
+    .app-journals #result_list .field-issue_summary {
+        white-space: normal;
+        overflow-wrap: anywhere;
+    }
+
+    .app-journals .ga-journal-row-meta {
+        display: block;
+        margin-top: 5px;
+        color: var(--body-quiet-color);
+        font-size: 12px;
+        line-height: 1.6;
+    }
+}

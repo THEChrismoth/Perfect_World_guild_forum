@@ -5,8 +5,12 @@ from django.shortcuts import render, get_object_or_404
 from django.http import JsonResponse
 from django.contrib.auth.models import User, Group
 from django.contrib import messages
+from django.db import transaction
 from django.views.decorators.http import require_POST
+from journals.actions import record_action, snapshot
+from journals.models import ActionEntry
 from .models import Profile
+
 
 @staff_member_required
 def activity_management(request):
@@ -36,7 +40,7 @@ def activity_management(request):
             class_dict[class_name] = {
                 'name': class_display,
                 'icon': profile.get_icon_url(),
-                'members': []
+                'members': [],
             }
         class_dict[class_name]['members'].append(profile)
 
@@ -55,14 +59,17 @@ def activity_management(request):
     }
     return render(request, 'admin/activity_management.html', context)
 
+
 def _log_admin_change(profile, old_balance, admin_user):
-    """Правка баланса из таблицы активности попадает в «Движение моих очков» игрока."""
+    """Записать изменение баланса из таблицы активности в историю очков игрока."""
     from auction.models import PointsTransaction
 
     delta = profile.activity_points - old_balance
     if delta:
         PointsTransaction.objects.create(
-            user=profile.user, amount=abs(delta), transaction_type='credit' if delta > 0 else 'debit',
+            user=profile.user,
+            amount=abs(delta),
+            transaction_type='credit' if delta > 0 else 'debit',
             description=f'Корректировка администратором {admin_user.username}'[:255],
         )
 
@@ -70,78 +77,50 @@ def _log_admin_change(profile, old_balance, admin_user):
 @staff_member_required
 @require_POST
 def update_activity_points(request):
-    """API для обновления очков активности.
+    """Обработать запрос обновления очков активности.
 
     CSRF-токен передается из JS в заголовке X-CSRFToken.
     """
-    if request.method == 'POST':
-        try:
-            data = json.loads(request.body)
-            profile_id = data.get('profile_id')
-            field = data.get('field')
-            value = data.get('value')
-            if not isinstance(value, int) or isinstance(value, bool):
-                return JsonResponse({'success': False, 'error': 'Invalid field or value'})
+    try:
+        data = json.loads(request.body)
+        profile_id = data.get('profile_id')
+        field = data.get('field')
+        value = data.get('value')
+        if (
+            not isinstance(value, int)
+            or isinstance(value, bool)
+            or value < 0
+            or field not in ('current', 'spent', 'earned')
+        ):
+            return JsonResponse({'success': False, 'error': 'Invalid field or value'})
 
-            profile = get_object_or_404(Profile, id=profile_id)
+        with transaction.atomic():
+            profile = get_object_or_404(Profile.objects.select_for_update(), id=profile_id)
             old_balance = profile.activity_points
+            before = snapshot(profile)
 
             if field == 'current':
-                # Установка текущего баланса.
-                if value is not None and value >= 0:
-                    profile.activity_points = value
-                    # Пересчитываем earned_points чтобы сохранить логику.
-                    profile.earned_points = profile.activity_points + profile.spent_points
-                    profile.save()
-                    _log_admin_change(profile, old_balance, request.user)
-                    return JsonResponse({
-                        'success': True,
-                        'current': profile.activity_points,
-                        'spent': profile.spent_points,
-                        'earned': profile.earned_points
-                    })
-            
+                profile.activity_points = value
             elif field == 'spent':
-                # Корректировка потраченных очков.
-                if value is not None and value >= 0:
-                    old_spent = profile.spent_points
-                    delta = value - old_spent
-                    profile.spent_points = value
-                    profile.activity_points -= delta
-                    if profile.activity_points < 0:
-                        profile.activity_points = 0
-                    # Пересчитываем earned_points.
-                    profile.earned_points = profile.activity_points + profile.spent_points
-                    profile.save()
-                    _log_admin_change(profile, old_balance, request.user)
-                    return JsonResponse({
-                        'success': True,
-                        'current': profile.activity_points,
-                        'spent': profile.spent_points,
-                        'earned': profile.earned_points
-                    })
-            
-            elif field == 'earned':
-                # Изменение начисленных очков.
-                if value is not None and value >= 0:
-                    old_earned = profile.earned_points
-                    delta = value - old_earned
-                    profile.earned_points = value
-                    # Увеличиваем текущие очки на дельту.
-                    profile.activity_points += delta
-                    if profile.activity_points < 0:
-                        profile.activity_points = 0
-                    profile.save()
-                    _log_admin_change(profile, old_balance, request.user)
-                    return JsonResponse({
-                        'success': True,
-                        'current': profile.activity_points,
-                        'spent': profile.spent_points,
-                        'earned': profile.earned_points
-                    })
-            
-            return JsonResponse({'success': False, 'error': 'Invalid field or value'})
-            
-        except Exception as e:
-            return JsonResponse({'success': False, 'error': str(e)})
-    return JsonResponse({'success': False, 'error': 'Invalid method'})
+                profile.activity_points = max(0, old_balance + profile.spent_points - value)
+                profile.spent_points = value
+            else:
+                profile.activity_points = max(0, old_balance + value - profile.earned_points)
+            # Сохранение профиля пересчитывает общее число начисленных очков.
+            profile.save()
+            _log_admin_change(profile, old_balance, request.user)
+            after = snapshot(profile)
+            if before != after:
+                record_action(
+                    request.user, ActionEntry.Action.POINTS, profile, before=before, after=after
+                )
+    except Exception as error:
+        return JsonResponse({'success': False, 'error': str(error)})
+    return JsonResponse(
+        {
+            'success': True,
+            'current': profile.activity_points,
+            'spent': profile.spent_points,
+            'earned': profile.earned_points,
+        }
+    )

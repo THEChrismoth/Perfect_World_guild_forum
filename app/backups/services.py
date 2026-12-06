@@ -1,30 +1,39 @@
 """Создание, хранение и восстановление резервных копий.
 
-Копия — архив backup-ГГГГММДД-ЧЧММСС.tar.gz:
+Копия — архив backup-ГГГГММДД-ЧЧММСС-ID.tar.gz:
     manifest.json        — дата, тип базы, что внутри
     database.dump        — дамп PostgreSQL (pg_dump, формат custom)  или
     database.sqlite3     — копия базы SQLite
     media/...            — загруженные файлы (если включено)
 
 Если в .env задан BACKUP_ENCRYPTION_PASSWORD, архив шифруется GPG и сохраняется как
-backup-ГГГГММДД-ЧЧММСС.tar.gz.gpg. Незашифрованный архив при этом не попадает в папку копий
+backup-ГГГГММДД-ЧЧММСС-ID.tar.gz.gpg. Незашифрованный архив при этом не попадает в папку копий
 даже временно. На Яндекс Диск загружаются только зашифрованные копии.
 """
+
 import datetime
 import json
 import os
+import re
 import shutil
 import sqlite3
 import subprocess
 import tarfile
 import tempfile
+from contextlib import closing
 from pathlib import Path
 
 from django.conf import settings
 from django.db import connection
 from django.utils import timezone
 
-from .crypto import ENCRYPTED_SUFFIX, EncryptionError, decrypt_file, encrypt_file, encryption_enabled
+from .crypto import (
+    ENCRYPTED_SUFFIX,
+    EncryptionError,
+    decrypt_file,
+    encrypt_file,
+    encryption_enabled,
+)
 from .models import Backup, BackupSettings
 from .yandex import YandexDisk, YandexDiskError
 
@@ -35,12 +44,27 @@ PARTIAL_SUFFIX = '.part'
 
 
 def is_archive_name(name):
-    return name.startswith(ARCHIVE_PREFIX) and name.endswith((ARCHIVE_SUFFIX, ENCRYPTED_ARCHIVE_SUFFIX))
+    return name.startswith(ARCHIVE_PREFIX) and name.endswith(
+        (ARCHIVE_SUFFIX, ENCRYPTED_ARCHIVE_SUFFIX)
+    )
+
+
+def _archive_order(name):
+    """Упорядочить копии по секунде создания и числовому ID, включая старые имена без ID."""
+    stamp = name.removesuffix(ENCRYPTED_SUFFIX).removesuffix(ARCHIVE_SUFFIX)
+    match = re.fullmatch(r'(backup-[0-9]{8}-[0-9]{6})-([0-9]+)', stamp)
+    if match:
+        return match[1], int(match[2])
+    return stamp, 0
 
 
 def list_archives():
-    """Файлы копий на сервере, новые первыми."""
-    return sorted((p for p in backup_dir().iterdir() if p.is_file() and is_archive_name(p.name)), reverse=True)
+    """Перечислить файлы локальных копий от новых к старым."""
+    return sorted(
+        (p for p in backup_dir().iterdir() if p.is_file() and is_archive_name(p.name)),
+        key=lambda path: _archive_order(path.name),
+        reverse=True,
+    )
 
 
 class BackupError(Exception):
@@ -55,8 +79,9 @@ def backup_dir():
 
 # ---------- Расписание ----------
 
+
 def last_due_time(backup_settings, now=None):
-    """Последний момент, когда по расписанию должна была создаться копия."""
+    """Вычислить последний плановый момент создания резервной копии."""
     now = timezone.localtime(now or timezone.now())
     due = now.replace(
         hour=backup_settings.run_time.hour,
@@ -84,6 +109,7 @@ def is_backup_due(backup_settings, now=None):
 
 # ---------- Создание ----------
 
+
 def _dump_database(target_dir):
     db = settings.DATABASES['default']
     engine = db['ENGINE']
@@ -104,7 +130,9 @@ def _dump_database(target_dir):
         try:
             result = subprocess.run(command, env=env, capture_output=True, text=True, timeout=3600)
         except FileNotFoundError:
-            raise BackupError('Не найдена программа pg_dump. Установите клиент PostgreSQL') from None
+            raise BackupError(
+                'Не найдена программа pg_dump. Установите клиент PostgreSQL'
+            ) from None
         if result.returncode != 0:
             raise BackupError(f'pg_dump завершился с ошибкой: {result.stderr.strip()}')
         return 'postgresql', path.name
@@ -127,11 +155,11 @@ def _dump_database(target_dir):
 
 
 def _build_archive(backup, include_media):
-    """Создает архив копии. Возвращает (путь к файлу, зашифрован ли он)."""
+    """Создать архив копии. Возвращает (путь к файлу, зашифрован ли он)."""
     encrypt = encryption_enabled()
     timestamp = timezone.localtime().strftime('%Y%m%d-%H%M%S')
     suffix = ENCRYPTED_ARCHIVE_SUFFIX if encrypt else ARCHIVE_SUFFIX
-    archive_path = backup_dir() / f'{ARCHIVE_PREFIX}{timestamp}{suffix}'
+    archive_path = backup_dir() / f'{ARCHIVE_PREFIX}{timestamp}-{backup.pk}{suffix}'
     # Пишем во временный файл: недописанный архив не попадет в список копий.
     partial_path = archive_path.with_name(archive_path.name + PARTIAL_SUFFIX)
 
@@ -146,7 +174,9 @@ def _build_archive(backup, include_media):
             'includes_media': include_media,
             'backup_id': backup.pk,
         }
-        (tmp_dir / 'manifest.json').write_text(json.dumps(manifest, ensure_ascii=False, indent=2), encoding='utf-8')
+        (tmp_dir / 'manifest.json').write_text(
+            json.dumps(manifest, ensure_ascii=False, indent=2), encoding='utf-8'
+        )
 
         # Незашифрованный архив собираем во временной папке, а не в папке копий.
         plain_path = tmp_dir / 'archive.tar.gz'
@@ -173,7 +203,18 @@ def _build_archive(backup, include_media):
 
 
 def run_backup(backup):
-    """Выполняет резервное копирование для записи журнала. Ошибки записываются в журнал."""
+    """Создать локальную копию, выполнить облачную загрузку и ротацию по настройкам.
+
+    Args:
+        backup: Сохранённая запись журнала, в которой фиксируются этапы и ошибки.
+
+    Returns:
+        Запись журнала с итоговым статусом. Ошибка создания архива даёт failed;
+        сбой облака или ротации при готовой локальной копии даёт warning.
+    """
+    from journals.errors import record_issue
+    from journals.models import ErrorEntry
+
     backup_settings = BackupSettings.load()
     backup.status = 'running'
     backup.started_at = timezone.now()
@@ -184,6 +225,7 @@ def run_backup(backup):
     try:
         archive_path, encrypted = _build_archive(backup, backup_settings.include_media)
     except Exception as error:
+        record_issue(ErrorEntry.Issue.BACKUP_CREATE)
         _fail(backup, f'Не удалось создать копию: {error}')
         return backup
 
@@ -196,12 +238,15 @@ def run_backup(backup):
     if backup_settings.yandex_configured and not encrypted:
         # Данные пользователей не отправляем в чужое облако открытым текстом.
         backup.yandex_status = 'failed'
-        errors.append('Яндекс Диск: копия не загружена, потому что не зашифрована. '
-                      'Задайте BACKUP_ENCRYPTION_PASSWORD в .env и перезапустите контейнеры')
+        errors.append(
+            'Яндекс Диск: копия не загружена, потому что не зашифрована. '
+            'Задайте BACKUP_ENCRYPTION_PASSWORD в .env и перезапустите контейнеры'
+        )
     elif backup_settings.yandex_configured:
         try:
             remote_path = _upload_to_yandex(backup_settings, archive_path)
         except YandexDiskError as error:
+            record_issue(ErrorEntry.Issue.BACKUP_UPLOAD)
             backup.yandex_status = 'failed'
             errors.append(f'Яндекс Диск: {error}')
         else:
@@ -216,19 +261,21 @@ def run_backup(backup):
     try:
         rotate_local(backup_settings.keep_local)
     except OSError as error:
+        record_issue(ErrorEntry.Issue.BACKUP_ROTATE, location='Сервер')
         errors.append(f'Не удалось удалить старые копии на сервере: {error}')
 
     if backup.yandex_status == 'uploaded':
         try:
             rotate_yandex(backup_settings)
         except YandexDiskError as error:
+            record_issue(ErrorEntry.Issue.BACKUP_ROTATE, location='Яндекс Диск')
             errors.append(f'Не удалось удалить старые копии на Яндекс Диске: {error}')
 
     backup.finished_at = timezone.now()
     if errors:
         backup.status = 'warning'
         backup.error = '\n'.join(errors)
-    backup.save()
+    backup.save(update_fields=['status', 'error', 'finished_at'])
 
     if errors:
         # Копия на сервере есть, но что-то пошло не так — сообщаем администраторам.
@@ -258,19 +305,26 @@ def _notify_admins(backup):
 
 # ---------- Хранение ----------
 
+
 def rotate_local(keep):
-    """Оставляет на сервере только keep последних успешных копий."""
-    backups = Backup.objects.filter(local_deleted=False).exclude(file_name='').order_by('-created_at')
-    kept = 0
+    """Оставить на сервере только keep последних успешных копий."""
+    backups = (
+        Backup.objects.filter(local_deleted=False)
+        .exclude(file_name='')
+        .order_by('-created_at', '-pk')
+    )
+    kept = set()
     for backup in backups:
-        if backup.status in Backup.COMPLETED_STATUSES and kept < keep:
-            kept += 1
-            continue
         if backup.status in ('pending', 'running'):
             continue
-        path = backup.local_path
-        if path and path.exists():
-            path.unlink()
+        if (
+            backup.status in Backup.COMPLETED_STATUSES
+            and len(kept) < keep
+            and backup.file_name not in kept
+        ):
+            kept.add(backup.file_name)
+            continue
+        backup.unlink_local_file_if_unshared()
         backup.local_deleted = True
         backup.save(update_fields=['local_deleted'])
 
@@ -288,18 +342,21 @@ def _upload_to_yandex(backup_settings, archive_path):
 
 
 def rotate_yandex(backup_settings):
-    """Оставляет на Яндекс Диске только keep_yandex последних копий сайта."""
+    """Оставить на Яндекс Диске только keep_yandex последних копий сайта."""
     disk = YandexDisk(backup_settings.get_yandex_token())
-    files = [item for item in disk.list_files(backup_settings.yandex_folder) if is_archive_name(item['name'])]
-    # Имя содержит дату, поэтому сортировка по имени — это сортировка по времени.
-    files.sort(key=lambda item: item['name'], reverse=True)
-    for item in files[backup_settings.keep_yandex:]:
+    files = [
+        item
+        for item in disk.list_files(backup_settings.yandex_folder)
+        if is_archive_name(item['name'])
+    ]
+    files.sort(key=lambda item: _archive_order(item['name']), reverse=True)
+    for item in files[backup_settings.keep_yandex :]:
         disk.delete(item['path'])
         Backup.objects.filter(file_name=item['name']).update(yandex_status='deleted')
 
 
 def recover_interrupted():
-    """Копии, которые выполнялись при остановке сервера, помечаем как прерванные."""
+    """Пометить прерванные копии и удалить недописанные временные архивы."""
     for backup in Backup.objects.filter(status='running'):
         backup.status = 'failed'
         backup.error = 'Копирование прервано: сервер был остановлен или перезапущен'
@@ -310,7 +367,7 @@ def recover_interrupted():
 
 
 def sync_journal_with_files():
-    """Сверяет журнал копий с файлами на сервере после восстановления.
+    """Сверить журнал копий с файлами на сервере после восстановления.
 
     После восстановления журнал копий тоже становится таким, каким был в момент копии:
     копия, из которой восстанавливались, записана в нем как «выполняется», а более новых нет.
@@ -337,8 +394,45 @@ def sync_journal_with_files():
 
 # ---------- Восстановление ----------
 
+
+def _restore_sqlite(db_file, target):
+    """Проверить снимок SQLite до открытия рабочей базы на запись."""
+    try:
+        with closing(sqlite3.connect(f'{db_file.as_uri()}?mode=ro', uri=True)) as source:
+            has_schema = source.execute(
+                "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'django_migrations'"
+            ).fetchone()
+            if not has_schema:
+                raise BackupError('В копии SQLite отсутствует таблица миграций Django')
+            if source.execute('PRAGMA integrity_check(1)').fetchone() != ('ok',):
+                raise BackupError('Копия SQLite не прошла проверку целостности')
+
+            connection.close()
+            with closing(sqlite3.connect(target)) as destination:
+                source.backup(destination)
+    except sqlite3.DatabaseError as error:
+        raise BackupError(f'Не удалось восстановить базу SQLite: {error}') from error
+
+
 def restore_backup(archive_path, restore_media=True, log=print):
-    """Восстанавливает базу (и загруженные файлы) из архива. Текущие данные заменяются."""
+    """Восстановить базу и выбранные загруженные файлы из архива копии.
+
+    Текущие данные базы заменяются. При восстановлении media содержимое её каталога
+    очищается перед копированием. Соединение Django с базой закрывается.
+
+    Args:
+        archive_path: Путь локального архива сайта, в том числе зашифрованного GPG.
+        restore_media: Восстановить media, если файлы включены в архив.
+        log: Функция вывода сообщений о ходе восстановления.
+
+    Returns:
+        Словарь манифеста восстановленной копии.
+
+    Raises:
+        BackupError: Архив отсутствует, повреждён, не расшифрован, не содержит
+            манифест, имеет несовместимый тип базы или pg_restore вернул ошибку.
+        OSError: Файл копии или каталог восстановления недоступен.
+    """
     archive_path = Path(archive_path)
     if not archive_path.exists():
         raise BackupError(f'Файл {archive_path} не найден')
@@ -363,23 +457,49 @@ def restore_backup(archive_path, restore_media=True, log=print):
         tmp_dir = tmp_dir / 'content'
 
         manifest_path = tmp_dir / 'manifest.json'
-        if not manifest_path.exists():
+        if not manifest_path.is_file():
             raise BackupError('Это не резервная копия сайта: в архиве нет manifest.json')
-        manifest = json.loads(manifest_path.read_text(encoding='utf-8'))
+        try:
+            manifest = json.loads(manifest_path.read_text(encoding='utf-8'))
+        except ValueError as error:
+            raise BackupError('Не удалось прочитать manifest.json резервной копии') from error
+        if not isinstance(manifest, dict) or not manifest.get('created_at'):
+            raise BackupError('В manifest.json отсутствуют сведения о создании копии')
 
-        engine = manifest['database_engine']
-        db_file = tmp_dir / manifest['database_file']
+        engine = manifest.get('database_engine')
+        if engine == 'sqlite':
+            filename = 'database.sqlite3'
+        elif engine == 'postgresql':
+            filename = 'database.dump'
+        else:
+            raise BackupError(f'Неизвестный тип базы в копии: {engine}')
+        db_file = tmp_dir / filename
+        if (
+            manifest.get('database_file') != filename
+            or db_file.is_symlink()
+            or not db_file.is_file()
+        ):
+            raise BackupError(f'В архиве отсутствует ожидаемый файл базы {filename}')
         db = settings.DATABASES['default']
 
         if engine == 'postgresql':
             if db['ENGINE'] != 'django.db.backends.postgresql':
-                raise BackupError('Копия сделана из PostgreSQL, а сайт сейчас работает на другой базе')
+                raise BackupError(
+                    'Копия сделана из PostgreSQL, а сайт сейчас работает на другой базе'
+                )
             log('Восстанавливаю базу данных PostgreSQL...')
             env = os.environ.copy()
             if db.get('PASSWORD'):
                 env['PGPASSWORD'] = str(db['PASSWORD'])
-            command = ['pg_restore', '--clean', '--if-exists', '--no-owner', '--no-privileges',
-                       '--single-transaction', f'--dbname={db["NAME"]}']
+            command = [
+                'pg_restore',
+                '--clean',
+                '--if-exists',
+                '--no-owner',
+                '--no-privileges',
+                '--single-transaction',
+                f'--dbname={db["NAME"]}',
+            ]
             if db.get('HOST'):
                 command.append(f'--host={db["HOST"]}')
             if db.get('PORT'):
@@ -391,21 +511,14 @@ def restore_backup(archive_path, restore_media=True, log=print):
             result = subprocess.run(command, env=env, capture_output=True, text=True)
             if result.returncode != 0:
                 raise BackupError(f'pg_restore завершился с ошибкой: {result.stderr.strip()}')
-        elif engine == 'sqlite':
-            if db['ENGINE'] != 'django.db.backends.sqlite3':
-                raise BackupError('Копия сделана из SQLite, а сайт сейчас работает на PostgreSQL. '
-                                  'Перенесите данные через dumpdata/loaddata (см. docs/DEVELOPMENT.md)')
-            log('Восстанавливаю базу данных SQLite...')
-            connection.close()
-            source = sqlite3.connect(db_file)
-            destination = sqlite3.connect(db['NAME'])
-            try:
-                source.backup(destination)
-            finally:
-                source.close()
-                destination.close()
         else:
-            raise BackupError(f'Неизвестный тип базы в копии: {engine}')
+            if db['ENGINE'] != 'django.db.backends.sqlite3':
+                raise BackupError(
+                    'Копия сделана из SQLite, а сайт сейчас работает на PostgreSQL. '
+                    'Перенесите данные через dumpdata/loaddata (см. docs/DEVELOPMENT.md)'
+                )
+            log('Восстанавливаю базу данных SQLite...')
+            _restore_sqlite(db_file, db['NAME'])
 
         media_src = tmp_dir / 'media'
         if restore_media and manifest.get('includes_media') and media_src.exists():

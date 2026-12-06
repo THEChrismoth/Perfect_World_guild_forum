@@ -1,0 +1,72 @@
+{% extends 'base.html' %}
+{% load static ga_admin %}
+{% block title %}Статистика — {{ site_settings.site_name }}{% endblock %}
+{% block extra_css %}
+<link rel="stylesheet" href="{% static 'core/css/home.css' %}">
+<link rel="stylesheet" href="{% static 'core/css/attendance.css' %}">
+{% endblock %}
+{% block content %}
+<header class="ui-page-head">
+    <div>
+        <h1 class="ui-page-title">Статистика</h1>
+        <p class="ui-page-sub">{% if guild_visible %}Посещения участников гильдии{% else %}Ваши посещения{% endif %} на ивентах и подтверждённых замесах.</p>
+    </div>
+</header>
+
+<div class="hd-summary-grid attendance-summary">
+    <div class="ui-card hd-summary"><div><span>Посещаемость</span><strong>{% if summary.percent != None %}{{ summary.percent }}%{% else %}—{% endif %}</strong></div>{% ga_icon 'trending-up' %}</div>
+    <div class="ui-card hd-summary"><div><span>Всего присутствий</span><strong>{{ summary.visits }}</strong></div>{% ga_icon 'check' %}</div>
+    <div class="ui-card hd-summary"><div><span>Всего пропусков</span><strong>{{ summary.missed }}</strong></div>{% ga_icon 'x' %}</div>
+    <div class="ui-card hd-summary"><div><span>Обещал, не пришёл</span><strong>{{ summary.no_shows }}</strong></div>{% ga_icon 'eye' %}</div>
+</div>
+
+<form method="get" class="ui-card attendance-filters" aria-label="Фильтры статистики">
+    {% for field in filters %}
+    <div class="ui-field">
+        {{ field.label_tag }}{{ field }}
+        {% for error in field.errors %}<span class="ui-error">{{ error }}</span>{% endfor %}
+    </div>
+    {% endfor %}
+    <div class="ui-page-actions">
+        <button class="ui-btn ui-btn-primary" type="submit">Показать</button>
+        <a class="ui-btn ui-btn-secondary" href="{% querystring period='30' date_from=None date_to=None page=None %}">За 30 дней</a>
+        {% if filters.has_changed %}<a class="ui-btn ui-btn-secondary" href="{% url 'attendance_stats' %}">Сбросить</a>{% endif %}
+    </div>
+</form>
+
+{% if event_count or skirmish_count %}
+<section class="ui-card ui-card-flush">
+    <div class="ui-card-head"><h2 class="ui-card-title">{% if guild_visible %}Участники гильдии{% else %}Моя статистика{% endif %}</h2></div>
+    <table class="ui-table attendance-table" aria-label="Посещения игроков за выбранный период">
+        <thead><tr><th scope="col">Игрок</th><th scope="col">Посещаемость</th><th scope="col">Был</th><th scope="col">Не был</th><th scope="col">Не отметился</th><th scope="col">Обещал, не пришёл</th></tr></thead>
+        <tbody>
+        {% for player in page %}
+            <tr{% if player.pk == user.pk %} class="attendance-self"{% endif %}>
+                <th scope="row"><a href="{% url 'profile_view' player.username %}">{{ player.username }}</a></th>
+                <td class="attendance-rate" data-label="Посещаемость">
+                    {% if player.percent != None %}<strong>{{ player.percent }}%</strong><progress aria-label="Посещаемость {{ player.username }}" max="100" value="{{ player.percent }}"></progress>{% else %}<span aria-label="Нет данных">—</span>{% endif %}
+                </td>
+                <td data-label="Был"><span class="ui-badge {% if player.total_visits %}ui-badge-success{% else %}ui-badge-muted{% endif %}">{{ player.total_visits }}</span></td>
+                <td data-label="Не был"><span class="ui-badge {% if player.missed %}ui-badge-danger{% else %}ui-badge-muted{% endif %}">{{ player.missed }}</span></td>
+                <td data-label="Не отметился" title="Приглашения, оставшиеся без ответа"><span class="ui-badge {% if player.unanswered %}ui-badge-warning{% else %}ui-badge-muted{% endif %}">{{ player.unanswered }}</span></td>
+                <td data-label="Обещал, не пришёл"><span class="ui-badge {% if player.no_shows %}ui-badge-danger{% else %}ui-badge-muted{% endif %}">{{ player.no_shows }}</span></td>
+            </tr>
+        {% endfor %}
+        </tbody>
+    </table>
+</section>
+{% if page.has_other_pages %}
+<nav class="ui-page-actions attendance-pages" aria-label="Страницы участников">
+    {% if page.has_previous %}<a class="ui-btn ui-btn-secondary ui-btn-sm" href="{% querystring page=page.previous_page_number %}">← Назад</a>{% endif %}
+    <span>{{ page.number }} / {{ page.paginator.num_pages }}</span>
+    {% if page.has_next %}<a class="ui-btn ui-btn-secondary ui-btn-sm" href="{% querystring page=page.next_page_number %}">Далее →</a>{% endif %}
+</nav>
+{% endif %}
+{% elif not filters.errors %}
+<section class="ui-card ui-empty">
+    <span class="ui-empty-icon">{% ga_icon 'activity' %}</span>
+    <h2 class="ui-empty-title">За этот период ещё нет итогов</h2>
+    <p class="ui-empty-text">Здесь появится явка после подведения итогов ивента или подтверждения замеса.</p>
+</section>
+{% endif %}
+{% endblock %}

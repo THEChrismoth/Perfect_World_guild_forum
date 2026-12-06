@@ -11,16 +11,17 @@ def site_settings(request):
 
 
 def site_nav(request):
-    """Боковое меню сайта. Функция, а не список: шаблон вызовет её, только если меню выводит
-    (на страницах входа и в админ-панели оно не строится)."""
+    """Передать шаблону функции ленивого построения меню и списка игроков онлайн.
+
+    Меню вычисляется только при выводе: страницы входа и админ-панель его не строят.
+    """
     if not request.user.is_authenticated:
         return {}
 
     def build():
-        from notifications.utils import get_unread_count
         from .site_nav import build_site_nav
 
-        return build_site_nav(request, get_unread_count(request.user))
+        return build_site_nav(request)
 
     def online():
         from .site_nav import online_summary

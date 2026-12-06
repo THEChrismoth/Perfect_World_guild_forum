@@ -2,6 +2,8 @@
 x-django-env: &django-env
   DEBUG: "False"
   USE_HTTPS: "True"
+  # Первый переход со старого релиза может выполнять предыдущая версия CLI.
+  WEB_PUSH_ENABLED: ${WEB_PUSH_ENABLED:-True}
   # web — внутреннее имя для бота TeamSpeak, который обращается к сайту напрямую внутри сети Docker.
   ALLOWED_HOSTS: ${DOMAIN:?Укажите DOMAIN в .env},web
   DJANGO_SECRET_KEY: ${DJANGO_SECRET_KEY:?Укажите DJANGO_SECRET_KEY в .env}
@@ -31,10 +33,13 @@ services:
     env_file: .env
     environment:
       <<: *django-env
+      WEB_PUSH_KEY_FILE: /app/push_keys/vapid.key
     volumes:
       - static:/app/static
       - media:/app/media
       - backups:/app/backups
+      - message_keys:/app/secrets
+      - web_push_keys:/app/push_keys
     depends_on:
       db:
         condition: service_healthy
@@ -47,12 +52,33 @@ services:
     env_file: .env
     environment:
       <<: *django-env
+      WEB_PUSH_KEY_FILE: /app/push_keys/vapid.key
       # Миграции и статику готовит контейнер web.
       SKIP_SETUP: "1"
     command: python manage.py run_backup_scheduler
     volumes:
       - media:/app/media
       - backups:/app/backups
+      - web_push_keys:/app/push_keys:ro
+    depends_on:
+      db:
+        condition: service_healthy
+      web:
+        condition: service_started
+
+  # Доставляет пуши независимо от длительных резервных копий.
+  push:
+    build: .
+    restart: unless-stopped
+    init: true
+    env_file: .env
+    environment:
+      <<: *django-env
+      WEB_PUSH_KEY_FILE: /app/push_keys/vapid.key
+      SKIP_SETUP: "1"
+    command: python manage.py run_push_worker
+    volumes:
+      - web_push_keys:/app/push_keys:ro
     depends_on:
       db:
         condition: service_healthy
@@ -115,6 +141,8 @@ services:
 
 # Данные хранятся в томах и переживают пересоздание контейнеров. docker compose down -v их удаляет.
 volumes:
+  message_keys:
+  web_push_keys:
   postgres_data:
   static:
   media:

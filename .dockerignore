@@ -1,10 +1,12 @@
 .git
 .gitignore
+.guild-deployed-revision
 .idea
 .venv
 **/__pycache__
 **/*.py[oc]
 .env
+secrets/
 .env.*
 !.env.example
 db.sqlite3
