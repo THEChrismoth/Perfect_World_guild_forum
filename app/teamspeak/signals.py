@@ -22,9 +22,10 @@ def guild_group_changed(sender, instance, action, pk_set, reverse, **kwargs):
         if pk_set is not None:
             members = members.filter(pk__in=pk_set)
     else:
-        if pk_set is not None and not Group.objects.filter(
-            pk__in=pk_set, name=GUILD_GROUP
-        ).exists():
+        if (
+            pk_set is not None
+            and not Group.objects.filter(pk__in=pk_set, name=GUILD_GROUP).exists()
+        ):
             return
         members = members.filter(pk=instance.pk)
 

@@ -181,7 +181,9 @@ class CreateBackupTests(TempDirsMixin, TransactionTestCase):
         )
 
     def test_same_second_backups_have_independent_archives(self):
-        with mock.patch('backups.services.timezone.localtime', return_value=moscow(2026, 10, 19, 4)):
+        with mock.patch(
+            'backups.services.timezone.localtime', return_value=moscow(2026, 10, 19, 4)
+        ):
             first = services.run_backup(Backup.objects.create(pk=9))
             second = services.run_backup(Backup.objects.create(pk=10))
 
@@ -514,7 +516,9 @@ class RestoreTests(TempDirsMixin, TestCase):
 
         with (
             mock.patch.dict(
-                settings.DATABASES['default'], ENGINE='django.db.backends.sqlite3', NAME=str(target_db)
+                settings.DATABASES['default'],
+                ENGINE='django.db.backends.sqlite3',
+                NAME=str(target_db),
             ),
             mock.patch('backups.services.connection') as live_connection,
         ):
