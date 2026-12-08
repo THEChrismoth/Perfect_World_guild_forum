@@ -1,4 +1,7 @@
-from django.contrib.auth.models import User
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+from django.contrib.auth.models import Group, Permission, User
 from django.test import TestCase, override_settings
 from django.urls import reverse
 
@@ -6,14 +9,14 @@ from notifications.utils import build_message_html
 from .models import Application, ApplicationVote
 
 
-def screenshot():
+def screenshot(color='#6366f1'):
     """Настоящая маленькая PNG-картинка: поле скриншота проверяет, что это изображение."""
     import io
     from django.core.files.uploadedfile import SimpleUploadedFile
     from PIL import Image
 
     buffer = io.BytesIO()
-    Image.new('RGB', (4, 4), '#6366f1').save(buffer, 'PNG')
+    Image.new('RGB', (4, 4), color).save(buffer, 'PNG')
     return SimpleUploadedFile('stats.png', buffer.getvalue(), content_type='image/png')
 
 
@@ -39,32 +42,6 @@ class ApplicationAdminTests(TestCase):
         )
         with self.assertRaises(Exception):
             reverse('admin:reception_applicationvote_changelist')
-
-    def test_screenshots_only_in_admin(self):
-        import tempfile
-        from django.contrib.auth.models import Group
-        from django.utils import timezone
-
-        with self.settings(MEDIA_ROOT=tempfile.mkdtemp()):
-            self.candidate.gear_sets.filter(kind='pa').update(hp=30000)
-            self.application.screenshot_pa = screenshot()
-            self.application.status, self.application.approved_at = 'voting', timezone.now()
-            self.application.save()
-            url = self.application.screenshot_pa.url
-
-            admin_page = self.client.get(
-                reverse('admin:reception_application_change', args=[self.application.pk])
-            )
-            member = User.objects.create_user('member')
-            member.groups.add(Group.objects.create(name='Член гильдии'))
-            self.client.force_login(member)
-            site_page = self.client.get(
-                reverse('reception:application_detail', args=[self.application.pk])
-            )
-
-        self.assertContains(admin_page, url)
-        self.assertEqual(site_page.status_code, 200)
-        self.assertNotContains(site_page, url)
 
     def test_card_shows_application_and_escaped_comments(self):
         voter = User.objects.create_user('voter')
@@ -153,6 +130,94 @@ class ApplicationAdminTests(TestCase):
 
 
 @override_settings(SECURE_SSL_REDIRECT=False)
+class ApplicationScreenshotTests(TestCase):
+    def setUp(self):
+        from django.utils import timezone
+
+        self.media = Path(self.enterContext(TemporaryDirectory()))
+        self.enterContext(self.settings(MEDIA_ROOT=self.media))
+        candidate = User.objects.create_user('candidate')
+        self.pa = screenshot()
+        self.pz = screenshot('#112233')
+        # У старой заявки в базе уже записан путь, а файл может быть возвращён из резервной копии.
+        legacy_name = 'applications/screenshots/2025/01/20/stats.png'
+        legacy_path = self.media / legacy_name
+        legacy_path.parent.mkdir(parents=True)
+        legacy_path.write_bytes(self.pa.file.getvalue())
+        self.application = Application.objects.create(
+            user=candidate,
+            status='voting',
+            approved_at=timezone.now(),
+            screenshot_pa=legacy_name,
+            screenshot_pz=self.pz,
+        )
+        self.card_url = reverse('admin:reception_application_change', args=[self.application.pk])
+
+    def shot_url(self, kind):
+        return reverse('admin:reception_application_screenshot', args=[self.application.pk, kind])
+
+    def test_admin_opens_legacy_and_new_screenshots_from_card(self):
+        self.client.force_login(User.objects.create_superuser('boss'))
+        card = self.client.get(self.card_url)
+        for kind, uploaded in [('pa', self.pa), ('pz', self.pz)]:
+            with self.subTest(kind=kind):
+                url = self.shot_url(kind)
+                self.assertContains(card, f'href="{url}"')
+                self.assertContains(card, f'src="{url}"')
+                response = self.client.get(url)
+                self.assertEqual(response.status_code, 200)
+                self.assertEqual(response['Content-Type'], 'image/png')
+                self.assertIn('no-store', response['Cache-Control'])
+                self.assertEqual(b''.join(response.streaming_content), uploaded.file.getvalue())
+        self.assertNotContains(card, self.application.screenshot_pa.url)
+
+    def test_guest_member_candidate_and_moderator_cannot_open_images(self):
+        from core.roles import GUILD_GROUP
+
+        member = User.objects.create_user('member')
+        member.groups.add(Group.objects.create(name=GUILD_GROUP))
+        moderator = User.objects.create_user('moderator', is_staff=True)
+        moderator.user_permissions.add(Permission.objects.get(codename='view_application'))
+        for user in [None, member, self.application.user, moderator]:
+            with self.subTest(user=user):
+                if user:
+                    self.client.force_login(user)
+                for kind in ('pa', 'pz'):
+                    response = self.client.get(self.shot_url(kind))
+                    self.assertIn(response.status_code, (302, 403))
+                    self.assertFalse(response.streaming)
+        self.assertNotContains(self.client.get(self.card_url), self.shot_url('pa'))
+        self.client.force_login(member)
+        vote = self.client.get(reverse('reception:application_detail', args=[self.application.pk]))
+        self.assertNotContains(vote, self.shot_url('pa'))
+        self.assertNotContains(vote, self.application.screenshot_pa.url)
+
+    def test_missing_files_and_unknown_sets_return_404_to_admin(self):
+        self.client.force_login(User.objects.create_superuser('boss'))
+        self.application.screenshot_pa.delete(save=False)
+        Application.objects.filter(pk=self.application.pk).update(screenshot_pz='')
+        for kind in ('pa', 'pz', 'unknown'):
+            with self.subTest(kind=kind):
+                self.assertEqual(self.client.get(self.shot_url(kind)).status_code, 404)
+
+    @override_settings(DEBUG=True)
+    def test_dev_media_serves_only_public_files_to_guest(self):
+        from config.urls import public_media_patterns, urlpatterns
+
+        # URL для runserver строятся с текущим MEDIA_ROOT при загрузке конфигурации.
+        with self.settings(ROOT_URLCONF=tuple(public_media_patterns() + urlpatterns)):
+            for shot in (self.application.screenshot_pa, self.application.screenshot_pz):
+                self.assertEqual(self.client.get(shot.url).status_code, 404)
+            for directory in ('avatars', 'site', 'forum/posts', 'auction/lots'):
+                with self.subTest(directory=directory):
+                    path = self.media / directory / 'image.png'
+                    path.parent.mkdir(parents=True)
+                    path.write_bytes(self.pa.file.getvalue())
+                    response = self.client.get(f'/media/{directory}/image.png')
+                    self.assertEqual(response.status_code, 200)
+                    self.assertEqual(b''.join(response.streaming_content), self.pa.file.getvalue())
+
+
 @override_settings(SECURE_SSL_REDIRECT=False)
 class GuildMemberReceptionTests(TestCase):
     def test_member_votes_instead_of_applying(self):
