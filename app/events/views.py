@@ -4,7 +4,7 @@ from django.contrib import messages
 from django.core.exceptions import PermissionDenied, ValidationError
 from django.db import IntegrityError, transaction
 from django.utils import timezone
-from django.views.decorators.http import require_POST
+from django.views.decorators.http import require_http_methods, require_POST
 from core.roles import guild_member_required
 from .models import EventType, Event, Party, EventNotification, EventAttendance
 from .utils import get_attendance_stats, get_presence_report, visible_invitations
@@ -225,6 +225,37 @@ def my_votes(request):
     }
 
     return render(request, 'events/my_votes.html', context)
+
+
+@guild_member_required
+@require_http_methods(['GET', 'POST'])
+def attendance_review(request, notification_id):
+    """Подтвердить состав прошедшего ивента, если бот не прислал ни одного отчёта."""
+    from teamspeak.attendance import finalize, review_candidates
+    from .forms import AttendanceReviewForm
+
+    if not request.user.has_perm('events.change_eventnotification'):
+        raise PermissionDenied
+    date = _get_invitation(request, notification_id)
+    if not date.needs_attendance_review:
+        return redirect('events:vote_results', notification_id=date.pk)
+    form = AttendanceReviewForm(
+        request.POST if request.method == 'POST' else None, candidates=review_candidates(date)
+    )
+    if request.method == 'POST' and form.is_valid():
+        try:
+            saved = finalize(
+                date.pk,
+                reviewed_present=[u.pk for u in form.cleaned_data['present']],
+                reviewer=request.user,
+            )
+        except ValidationError as error:
+            form.add_error(None, error)
+        else:
+            if saved:
+                messages.success(request, 'Явка подтверждена, итоги учтены.')
+            return redirect('events:vote_results', notification_id=date.pk)
+    return render(request, 'events/attendance_review.html', {'notification': date, 'form': form})
 
 
 @login_required

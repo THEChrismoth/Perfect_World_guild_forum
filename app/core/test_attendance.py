@@ -37,6 +37,7 @@ class AttendanceStatsTests(TestCase):
             event_date=timezone.localdate() - timedelta(days=days),
             start_time=time(12),
             sent_at=self.now - timedelta(days=days + 1),
+            attendance_source=EventNotification.AttendanceSource.TEAMSPEAK,
         )
         if invited:
             event.sent_to_users.add(self.member)

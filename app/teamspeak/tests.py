@@ -440,7 +440,55 @@ class AttendanceTests(TestCase):
         self.assertEqual(self.finish(), 0)
         self.assertEqual(User.objects.get(pk=self.present.pk).profile.activity_points, 30)
 
+    def test_silent_bot_waits_for_officer_and_manual_settlement_runs_once(self):
+        from django.contrib.auth.models import Permission
+        from journals.models import ActionEntry
+
+        self.notification.duration_minutes = 10
+        self.notification.save(update_fields=['duration_minutes'])
+        self.assertEqual(self.finish(), 0)
+        self.assertFalse(PointsTransaction.objects.exists())
+        self.client.force_login(self.present)
+        results = reverse('events:vote_results', args=[self.notification.pk])
+        review = reverse('events:attendance_review', args=[self.notification.pk])
+        self.assertContains(self.client.get(results), 'Ожидает проверки')
+        self.assertEqual(self.client.get(reverse('attendance_stats')).context['event_count'], 0)
+        data = {'present': [self.present.pk], 'confirmed': 'on'}
+        self.assertEqual(self.client.post(review, data).status_code, 403)
+        self.silent.user_permissions.add(
+            Permission.objects.get(codename='change_eventnotification')
+        )
+        self.client.force_login(self.silent)
+        self.assertContains(self.client.get(review), self.promised.username)
+        self.assertEqual(self.client.post(review, {'present': [self.present.pk]}).status_code, 200)
+        self.assertEqual(
+            self.client.post(review, {'present': ['999999'], 'confirmed': 'on'}).status_code, 200
+        )
+        self.assertFalse(PointsTransaction.objects.exists())
+        self.assertRedirects(self.client.post(review, data), results)
+        self.assertRedirects(self.client.post(review, data), results)
+        self.assertEqual(self.finish(), 0)
+        self.assertEqual(PointsTransaction.objects.count(), 2)
+        self.assertEqual(Profile.objects.get(user=self.present).activity_points, 30)
+        self.assertEqual(Profile.objects.get(user=self.promised).activity_points, 15)
+        self.assertEqual(EventPresence.objects.get(notification=self.notification).minutes, 0)
+        self.assertTrue(ActionEntry.objects.filter(actor=self.silent, action='attendance').exists())
+        self.client.force_login(self.present)
+        self.assertEqual(self.client.get(reverse('attendance_stats')).context['my_visits'], 1)
+        self.assertContains(self.client.get(results), 'Явку подтвердил офицер')
+
+    def test_review_is_closed_before_end_and_after_valid_empty_snapshot(self):
+        self.client.force_login(User.objects.create_superuser('officer'))
+        url = reverse('events:attendance_review', args=[self.notification.pk])
+        results = reverse('events:vote_results', args=[self.notification.pk])
+        self.assertRedirects(self.client.post(url, {'confirmed': 'on'}), results)
+        self.assertEqual(attendance.record_presence([], self.start), 0)
+        self.assertEqual(self.finish(), 1)
+        self.assertRedirects(self.client.post(url, {'confirmed': 'on'}), results)
+        self.assertEqual(Profile.objects.get(user=self.promised).activity_points, 15)
+
     def test_scope_all_invited(self):
+        attendance.record_presence([], self.start)
         EventAttendance.objects.create(
             notification=self.notification, user=self.silent, status='no'
         )
@@ -454,6 +502,7 @@ class AttendanceTests(TestCase):
         self.assertEqual(all_points, {'Обещал': 15, 'Молчал': 15})
 
     def test_scope_not_declined_skips_declined(self):
+        attendance.record_presence([], self.start)
         EventAttendance.objects.create(
             notification=self.notification, user=self.silent, status='no'
         )
@@ -464,6 +513,7 @@ class AttendanceTests(TestCase):
         self.assertEqual(User.objects.get(pk=self.promised.pk).profile.activity_points, 15)
 
     def test_penalty_not_below_zero(self):
+        attendance.record_presence([], self.start)
         self.promised.profile.activity_points = 2
         self.promised.profile.save()
         self.finish()

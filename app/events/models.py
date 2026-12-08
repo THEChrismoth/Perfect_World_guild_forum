@@ -179,6 +179,20 @@ class PartyMember(models.Model):
 class EventNotification(models.Model):
     """Уведомление о проведении ивента на конкретную дату."""
 
+    class AttendanceSource(models.TextChoices):
+        UNKNOWN = '', 'Нет отчёта'
+        TEAMSPEAK = 'ts', 'TeamSpeak'
+        MANUAL = 'manual', 'Проверено офицером'
+
+    attendance_source = models.CharField(
+        'Источник явки',
+        max_length=6,
+        choices=AttendanceSource,
+        default='',
+        blank=True,
+        editable=False,
+    )
+
     event_type = models.ForeignKey(
         EventType, on_delete=models.CASCADE, related_name='notifications', verbose_name='Тип ивента'
     )
@@ -230,6 +244,20 @@ class EventNotification(models.Model):
         if not self.subject:
             self.subject = f'{self.event_type.name} · {self.event_date:%d.%m.%Y}'
         super().save(*args, **kwargs)
+
+    @property
+    def needs_attendance_review(self):
+        """Определить, закончился ли отслеживаемый ивент без отчёта бота."""
+        from django.utils import timezone
+
+        return bool(
+            self.sent_at
+            and not self.points_processed_at
+            and not self.attendance_source
+            and self.event_type.ts_channels.strip()
+            and self.ends_at
+            and self.ends_at <= timezone.now()
+        )
 
     @property
     def presence_threshold(self):

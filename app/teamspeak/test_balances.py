@@ -26,7 +26,10 @@ class AttendanceBalanceTests(TransactionTestCase):
         )
         event_type = EventType.objects.create(name='Ивент', points_present=10, points_absent=80)
         self.event = EventNotification.objects.create(
-            event_type=event_type, event_date=timezone.localdate(), sent_at=timezone.now()
+            event_type=event_type,
+            event_date=timezone.localdate(),
+            sent_at=timezone.now(),
+            attendance_source=EventNotification.AttendanceSource.TEAMSPEAK,
         )
         EventAttendance.objects.create(notification=self.event, user=self.player, status='yes')
 

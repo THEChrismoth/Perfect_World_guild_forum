@@ -397,7 +397,8 @@ class Command(BaseCommand):
         notification = self.notification(event_type, date)
         notification.sent_to_users.set(self.guild)
         notification.sent_at = notification.starts_at - datetime.timedelta(days=2)
-        notification.save(update_fields=['sent_at'])
+        notification.attendance_source = EventNotification.AttendanceSource.TEAMSPEAK
+        notification.save(update_fields=['sent_at', 'attendance_source'])
         for user in self.guild:
             status = self.answer(notification, user, [75, 15, 10])
             # Большинство «Приду» пришли, часть «Возможно» тоже — по ним бот TS насчитал минуты.

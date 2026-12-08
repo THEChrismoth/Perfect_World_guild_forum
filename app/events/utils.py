@@ -199,14 +199,20 @@ def get_presence_report(notification):
     users = {user.pk: user for user in notification.sent_to_users.all()}
     for item in [*responses.values(), *presence.values()]:
         users[item.user_id] = item.user
+    manual = notification.attendance_source == notification.AttendanceSource.MANUAL
+    pending_review = notification.needs_attendance_review
     rows = []
     for user in sorted(users.values(), key=lambda user: user.username.casefold()):
         answer = responses.get(user.pk)
         mark = presence.get(user.pk)
         minutes = mark.minutes if mark else 0
         slot = slots.get(user.pk)
-        present = bool(mark) and minutes >= notification.presence_threshold
-        if not notification.points_processed_at and (
+        present = bool(mark) and (manual or minutes >= notification.presence_threshold)
+        if manual:
+            label = 'Присутствовал' if present else 'Отсутствовал'
+        elif pending_review:
+            label = 'Ожидает проверки'
+        elif not notification.points_processed_at and (
             not notification.event_type.ts_channels.strip() or not notification.start_time
         ):
             label = 'Учёт не настроен'
@@ -222,7 +228,7 @@ def get_presence_report(notification):
             {
                 'user': user,
                 'answer': answer,
-                'minutes': minutes,
+                'minutes': '—' if manual or pending_review else minutes,
                 'slot': slot,
                 'present': present,
                 'presence_label': label,

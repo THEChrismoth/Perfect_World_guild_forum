@@ -165,6 +165,7 @@ def _join_guild(user):
     # История: гость «был» на последних ивентах и получил за них очки.
     past = (
         EventNotification.objects.filter(points_processed_at__isnull=False)
+        .exclude(attendance_source=EventNotification.AttendanceSource.MANUAL)
         .select_related('event_type')
         .order_by('-event_date')[:GUEST_PAST_EVENTS]
     )

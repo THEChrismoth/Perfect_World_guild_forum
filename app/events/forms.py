@@ -6,6 +6,20 @@ from core.roles import GUILD_GROUP
 from .models import EventNotification
 
 
+class AttendanceReviewForm(forms.Form):
+    present = forms.ModelMultipleChoiceField(
+        label='Присутствовали',
+        queryset=User.objects.none(),
+        required=False,
+        widget=forms.CheckboxSelectMultiple,
+    )
+    confirmed = forms.BooleanField(label='Я проверил список и подтверждаю итоги')
+
+    def __init__(self, *args, candidates, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.fields['present'].queryset = candidates
+
+
 class PartyRosterForm(forms.Form):
     leader = forms.ModelChoiceField(label='Лидер', queryset=User.objects.none(), required=False)
     members = forms.ModelMultipleChoiceField(
