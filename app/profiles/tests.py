@@ -367,6 +367,33 @@ class ProfilePageTests(TestCase):
     def test_every_new_user_gets_two_sets(self):
         self.assertEqual(sorted(self.guest.gear_sets.values_list('kind', flat=True)), ['pa', 'pz'])
 
+    def test_edit_preserves_points_updated_after_profile_was_loaded(self):
+        from django.db.models.signals import post_save
+        from .models import GearSet, Profile
+
+        self.client.force_login(self.owner)
+        data = {f'{kind}-{name}': 0 for kind in GearSet.KINDS for name in GearSet.STAT_FIELDS}
+        data.update(username='owner', player_class='mag', main_set='pz')
+
+        def update_points(sender, instance, **kwargs):
+            # Форма профиля уже прочитана. За это время за ивент начислили 20, а за лот списали 5.
+            Profile.objects.filter(user=instance).update(
+                activity_points=92, earned_points=97, spent_points=5
+            )
+
+        post_save.connect(update_points, sender=User)
+        try:
+            response = self.client.post(reverse('profile_edit'), data)
+        finally:
+            post_save.disconnect(update_points, sender=User)
+
+        self.assertRedirects(response, reverse('profile_view', args=['owner']))
+        profile = Profile.objects.get(user=self.owner)
+        self.assertEqual((profile.player_class, profile.main_set), ('mag', 'pz'))
+        self.assertEqual(
+            (profile.activity_points, profile.earned_points, profile.spent_points), (92, 97, 5)
+        )
+
 
 @override_settings(SECURE_SSL_REDIRECT=False)
 class PointsHistoryTests(TestCase):

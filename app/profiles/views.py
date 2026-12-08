@@ -230,7 +230,8 @@ def profile_edit(request):
                     profile.avatar.delete(save=False)
                     profile.avatar = None
 
-            profile.save()
+            # Очки могли измениться после загрузки формы при начислении за ивент или покупке лота.
+            profile.save(update_fields=profile_form.Meta.fields)
             for form in set_forms:
                 form.save()
             messages.success(request, 'Профиль успешно обновлен!')
