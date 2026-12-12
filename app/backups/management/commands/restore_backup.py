@@ -63,7 +63,7 @@ class Command(BaseCommand):
                 manifest = restore_backup(
                     path, restore_media=not options['no_media'], log=self.stdout.write
                 )
-            except BackupError as error:
+            except (BackupError, OSError) as error:
                 raise CommandError(str(error)) from None
 
         sync_journal_with_files()
