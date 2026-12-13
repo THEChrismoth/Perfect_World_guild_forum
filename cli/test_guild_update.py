@@ -28,6 +28,7 @@ class UpdateTests(TestCase):
             compose=Mock(return_value=self.success),
             run=Mock(),
             version_string=Mock(return_value='v2'),
+            web_ready=Mock(return_value=True),
         )
         mocks.start()
         self.addCleanup(mocks.stop)
@@ -67,6 +68,20 @@ class UpdateTests(TestCase):
         guild.cmd_update(self.args)
         guild.cmd_update(self.args)
         guild.compose.assert_called_once_with('up', '-d', '--build', '--remove-orphans', check=True)
+
+    def test_failed_readiness_retries_same_revision(self):
+        self.revision.write_text(self.new, encoding='ascii')
+        guild.web_ready.side_effect = [False, False, True]
+        with patch.object(guild.time, 'monotonic', side_effect=[0, 301]), self.assertRaises(
+            guild.GuildError
+        ):
+            guild.cmd_update(argparse.Namespace(dev=False, force=True))
+        self.assertFalse(self.revision.exists())
+        guild.run.assert_not_called()
+        with patch.object(guild.time, 'sleep'):
+            guild.cmd_update(self.args)
+        self.assertEqual(self.revision.read_text(encoding='ascii').strip(), self.new)
+        self.assertEqual(guild.compose.call_count, 2)
 
     def test_start_build_records_revision_for_update(self):
         (guild.ROOT / '.git').mkdir()

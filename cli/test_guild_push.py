@@ -40,6 +40,7 @@ class PushProvisioningTests(TestCase):
             compose=Mock(return_value=Mock(returncode=0)),
             run=Mock(),
             version_string=Mock(return_value='v1'),
+            web_ready=Mock(return_value=True),
         ):
             for _ in range(2):
                 guild.cmd_update(argparse.Namespace(dev=False, force=False))

@@ -249,6 +249,18 @@ def head():
     return git('rev-parse', 'HEAD', capture=True).stdout.strip()
 
 
+def web_ready():
+    """Проверить ответ страницы входа в запущенном контейнере после миграций."""
+    probe = (
+        "import http.client, sys\n"
+        "conn = http.client.HTTPConnection('127.0.0.1', 8000, timeout=5)\n"
+        "conn.request('GET', '/login/', headers={'Host': 'web', 'X-Forwarded-Proto': 'https'})\n"
+        "sys.exit(0 if conn.getresponse().status == 200 else 1)"
+    )
+    result = compose('exec', '-T', 'web', 'python', '-c', probe, capture=True, check=False)
+    return result.returncode == 0
+
+
 def build_site(*options, revision=None, check=True):
     """Собрать и запустить сервисы, затем сохранить развёрнутую ревизию.
 
@@ -268,7 +280,11 @@ def build_site(*options, revision=None, check=True):
         if current.returncode == 0:
             revision = current.stdout.strip()
     result = compose('up', '-d', '--build', *options, check=check)
-    if result.returncode == 0 and revision:
+    if result.returncode != 0:
+        return result
+    if not wait('Ответ сайта после миграций', web_ready, 300):
+        raise GuildError('Сайт не ответил за 5 минут. Проверьте журнал командой guild logs web.')
+    if revision:
         DEPLOYED_REVISION.write_bytes(revision.encode('ascii') + b'\n')
     return result
 
