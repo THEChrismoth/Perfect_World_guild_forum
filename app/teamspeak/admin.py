@@ -52,7 +52,7 @@ class TeamSpeakSettingsAdmin(SuperuserOnlyMixin, admin.ModelAdmin):
             'Бот',
             {
                 'fields': ('bot_status',),
-                'description': 'Бот TeamSpeak — отдельный контейнер tsbot. Он выдаёт группу «Член гильдии», создаёт '
+                'description': 'Бот TeamSpeak — отдельный контейнер tsbot. Он выдаёт группу доступа к каналам гильдии, создаёт '
                 'комнаты и считает присутствие на ивентах. Как включить — в docs/GUIDE.md, раздел «TeamSpeak».',
             },
         ),

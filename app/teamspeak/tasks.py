@@ -55,7 +55,7 @@ def apply_task_result(task):
         send_notification(
             task.user,
             '🎧 Доступ в TeamSpeak',
-            'Вам выдана группа «Член гильдии» в TeamSpeak — комнаты гильдии открыты.',
+            'Бот выдал вам доступ к комнатам гильдии в TeamSpeak.',
             notification_type='success',
         )
 
@@ -64,10 +64,13 @@ def apply_task_result(task):
         and task.user
         and task.type in ('verify_link', 'grant_guild', 'create_room', 'delete_room')
     ):
+        detail = f'{task.get_type_display()}: {task.error}'
+        if task.type == 'grant_guild':
+            detail += ' После исправления ошибки откройте прежнюю ссылку подтверждения в TeamSpeak.'
         send_notification(
             task.user,
             '⚠️ TeamSpeak',
-            f'{task.get_type_display()}: {task.error}',
+            detail,
             notification_type='error',
             link=reverse('profile_view', args=[task.user.username]),
         )
@@ -125,7 +128,7 @@ def confirm_link(user, token):
         token: Токен из сообщения бота.
 
     Returns:
-        True при первом подтверждении, False при повторном открытии.
+        True, если поставлена задача выдачи группы. После ошибки выдачу можно повторить.
 
     Raises:
         PermissionDenied: Аккаунт неактивен или игрок выбыл из гильдии.
@@ -134,12 +137,17 @@ def confirm_link(user, token):
     user = _lock_guild_member(user)
     link = TsLink.objects.select_for_update().get(user=user, token=token)
     if link.verified:
-        return False
-    link.status = 'verified'
-    link.verified_at = timezone.now()
-    link.save(update_fields=['status', 'verified_at'])
-    # ID уже подтверждён: сигнал ручной смены TS3 ID вызывать не нужно.
-    Profile.objects.filter(user=user).update(ts3_id=link.uid)
+        last_grant = TsTask.objects.filter(
+            user=user, type='grant_guild', payload__uid=link.uid
+        ).first()
+        if last_grant is None or last_grant.status != 'failed':
+            return False
+    else:
+        link.status = 'verified'
+        link.verified_at = timezone.now()
+        link.save(update_fields=['status', 'verified_at'])
+        # ID уже подтверждён: сигнал ручной смены TS3 ID вызывать не нужно.
+        Profile.objects.filter(user=user).update(ts3_id=link.uid)
     TsTask.enqueue('grant_guild', user=user, uid=link.uid)
     return True
 

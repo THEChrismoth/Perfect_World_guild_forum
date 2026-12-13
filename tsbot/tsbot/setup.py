@@ -13,6 +13,8 @@
 """
 
 import json
+from pathlib import Path
+from tempfile import NamedTemporaryFile
 
 # Права, которые закрывают канал для всех, кроме группы гильдии (и администраторов).
 GUILD_CHANNEL_PERMS = [
@@ -96,44 +98,43 @@ class Setup:
                 f'посетителей ({visitors}), иначе в комнаты гильдии смогут зайти все'
             )
 
-    def ensure_guild_group(self):
-        """Настроить группу гильдии на основе стандартной группы guild_group_source.
-
-        Если группа гильдии уже создана отдельно (так делали ранние версии бота) и в ней никого нет —
-        она удаляется, а Normal переименовывается. Если в ней есть люди — ничего не удаляется.
-        """
+    def ensure_guild_group(self, state_path):
+        """Привязать бота к ID серверной группы и сохранить его в томе TeamSpeak."""
         name = self.config['guild_group']
-        source_name = self.config.get('guild_group_source', 'Normal')
         groups = self.server_groups()
-        group = next((g for g in groups if g['name'] == name), None)
-        source = (
-            next((g for g in groups if g['name'] == source_name), None)
-            if source_name != name
-            else None
-        )
-
-        if group and source:
-            if not self.query.list('servergroupclientlist', sgid=group['sgid']):
-                self.query.command('servergroupdel', sgid=group['sgid'], force=1)
-                self.log(
-                    f'Удалена пустая группа «{name}» — вместо неё будет переименована «{source_name}»'
-                )
-                group = None
-            else:
-                self.log(
-                    f'Подсказка: на сервере есть и «{name}», и «{source_name}». Бот выдаёт «{name}»; '
-                    f'«{source_name}» можно удалить вручную, если она не нужна'
-                )
-
-        if group:
-            group_id = group['sgid']
-        elif source:
-            group_id = source['sgid']
-            self.query.command('servergrouprename', sgid=group_id, name=name)
-            self.log(f'Группа «{source_name}» переименована в «{name}»')
+        info = self.query.command('serverinfo')[0]
+        server_uid = info['virtualserver_unique_identifier']
+        previous = {}
+        if state_path and state_path.exists():
+            previous = json.loads(state_path.read_text(encoding='utf-8'))
+        if previous.get('server_uid') == server_uid:
+            group = next((g for g in groups if g['sgid'] == previous['sgid']), None)
+            if group is None:
+                raise SystemExit(f'На сервере больше нет привязанной группы ID {previous["sgid"]}')
+            # Переименование в клиенте сохраняется. Имя меняем только по новой настройке.
+            rename = previous['configured_name'] != name
         else:
-            group_id = self.query.command('servergroupadd', name=name)[0]['sgid']
-            self.log(f'Создана группа «{name}»')
+            group = self.initial_guild_group(groups, info['virtualserver_default_server_group'])
+            rename = True
+
+        group_id = group['sgid']
+        if (
+            group_id == info['virtualserver_default_server_group']
+            or group['name'] == 'Server Admin'
+        ):
+            raise SystemExit('Для гильдии нужна отдельная серверная группа игроков')
+        if rename and group['name'] != name:
+            if any(g['name'] == name for g in groups if g['sgid'] != group_id):
+                raise SystemExit(f'Имя «{name}» уже занято другой группой TeamSpeak')
+            self.query.command('servergrouprename', sgid=group_id, name=name)
+            self.log(f'Группа «{group["name"]}» переименована в «{name}»')
+        binding = {'server_uid': server_uid, 'sgid': group_id, 'configured_name': name}
+        if state_path and binding != previous:
+            with NamedTemporaryFile(
+                dir=state_path.parent, mode='w', encoding='utf-8', delete=False
+            ) as file:
+                json.dump(binding, file, ensure_ascii=False)
+            Path(file.name).replace(state_path)
         self.query.command(
             'servergroupaddperm',
             sgid=group_id,
@@ -142,7 +143,37 @@ class Setup:
                 for perm in GUILD_GROUP_PERMS
             ],
         )
-        return group_id
+        return binding
+
+    def initial_guild_group(self, groups, default_id):
+        """Найти группу при первой привязке, в том числе после обновления старого бота."""
+        name = self.config['guild_group']
+        source_name = self.config.get('guild_group_source', 'Normal')
+        by_name = {g['name']: g for g in groups}
+        group = by_name.get(name)
+        source = by_name.get(source_name)
+        legacy_name = 'Член гильдии'
+        # Ранний бот создавал отдельную пустую группу вместо переименования Normal.
+        if (
+            name == legacy_name
+            and source_name == 'Normal'
+            and group
+            and source
+            and default_id not in (group['sgid'], source['sgid'])
+            and not self.query.list('servergroupclientlist', sgid=group['sgid'])
+        ):
+            self.query.command('servergroupdel', sgid=group['sgid'], force=1)
+            groups.remove(group)
+            return source
+        if not group and source_name == 'Normal':
+            group = by_name.get(legacy_name)
+        group = group or source
+        if group is None:
+            raise SystemExit(
+                f'Группа гильдии «{name}» не найдена. Укажите её текущее название '
+                'в guild_group файла tsbot/channels.json и перезапустите бота.'
+            )
+        return group
 
     # ----- каналы -----
 
@@ -209,10 +240,10 @@ class Setup:
             ]['token']
         return token
 
-    def run(self):
+    def run(self, state_path=None):
         self.check_guild_power()
         self.rename_default_group()
-        self.ensure_guild_group()
+        guild = self.ensure_guild_group(state_path)
         previous = None
         for node in expand(self.config['channels']):
             previous = self.ensure_channel(node, 0, previous, False)
@@ -228,3 +259,4 @@ class Setup:
         self.log(
             f'Настройка TeamSpeak: создано каналов — {self.created}, структура соответствует channels.json'
         )
+        return guild

@@ -25,10 +25,11 @@ class TaskError(Exception):
 
 
 class Bot:
-    def __init__(self, connect_query, api, config, ts_data_dir='/ts3data', log=print):
+    def __init__(self, connect_query, api, config, *, guild, ts_data_dir='/ts3data', log=print):
         self.connect_query = connect_query
         self.api = api
         self.config = config
+        self.guild = guild
         self.ts_data_dir = Path(ts_data_dir)
         self.log = log
         self.query = None
@@ -57,11 +58,13 @@ class Bot:
         self.ensure_connected()
 
     def guild_group_id(self):
-        name = self.config['guild_group']
-        for group in self.query.command('servergrouplist'):
-            if group['name'] == name and group.get('type') == '1':
-                return group['sgid']
-        raise TaskError(f'На сервере нет группы «{name}»')
+        """Вернуть ID группы только для того сервера, на котором её привязали."""
+        info = self.query.command('serverinfo')[0]
+        if info['virtualserver_unique_identifier'] != self.guild['server_uid']:
+            raise TaskError('Сервер TeamSpeak изменился. Перезапустите бота для настройки групп')
+        if info['virtualserver_default_server_group'] == self.guild['sgid']:
+            raise TaskError('Группа гильдии стала группой по умолчанию для всех посетителей')
+        return self.guild['sgid']
 
     def client_db_id(self, uid):
         try:
@@ -116,9 +119,11 @@ class Bot:
         group_id = self.guild_group_id()
         try:
             db_id = self.client_db_id(payload['uid'])
+        except TaskError:
+            return {}  # Клиента нет в базе TeamSpeak.
+        groups = self.query.list('servergroupsbyclientid', cldbid=db_id)
+        if any(group['sgid'] == group_id for group in groups):
             self.query.command('servergroupdelclient', sgid=group_id, cldbid=db_id)
-        except (TaskError, QueryError):
-            pass  # Клиента нет или он уже не в группе — снимать нечего
         return {}
 
     def create_room(self, payload):

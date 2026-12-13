@@ -39,6 +39,7 @@ class FakeQuery:
     """Минимальная модель сервера TeamSpeak для команд, которые использует бот."""
 
     def __init__(self):
+        self.server_uid = 'test-server'
         self.channels = [{'cid': '1', 'pid': '0', 'channel_name': 'Default Channel'}]
         self.groups = [
             {'sgid': '6', 'name': 'Server Admin', 'type': '1'},
@@ -81,7 +82,13 @@ class FakeQuery:
         if cmd == 'servergrouplist':
             return [dict(g) for g in self.groups]
         if cmd == 'serverinfo':
-            return [{'virtualserver_default_server_group': '8', 'virtualserver_maxclients': '32'}]
+            return [
+                {
+                    'virtualserver_default_server_group': '8',
+                    'virtualserver_maxclients': '32',
+                    'virtualserver_unique_identifier': self.server_uid,
+                }
+            ]
         if cmd == 'servergrouppermlist':
             power = self.group_powers.get(params['sgid'])
             if not power:
@@ -155,6 +162,12 @@ class FakeQuery:
         if cmd == 'servergroupdelclient':
             self.group_members.get(params['sgid'], set()).discard(params['cldbid'])
             return []
+        if cmd == 'servergroupsbyclientid':
+            return [
+                {'sgid': sgid}
+                for sgid, members in self.group_members.items()
+                if params['cldbid'] in members
+            ]
         if cmd == 'clientlist':
             return [dict(c) for c in self.online]
         if cmd == 'sendtextmessage':
@@ -249,6 +262,64 @@ class SetupTests(unittest.TestCase):
         self.assertIsNone(setup.admin_token())
 
 
+class GuildGroupBindingTests(unittest.TestCase):
+    def setUp(self):
+        self.state = Path(self.enterContext(tempfile.TemporaryDirectory())) / 'guild-group.json'
+        self.query = FakeQuery()
+
+    def configure(self, **settings):
+        return Setup(self.query, {**CONFIG, **settings}, log=lambda *_: None).run(self.state)
+
+    def test_renamed_group_survives_restart_and_reused_name(self):
+        guild = self.configure()
+        bot = Bot(lambda: self.query, FakeApi(), CONFIG, guild=guild)
+        bot.query = self.query
+        self.query.command('servergrouprename', sgid='7', name='Северный ветер')
+        other = self.query.command('servergroupadd', name='Член гильдии')[0]['sgid']
+        ok, _, error = bot.run_task({'type': 'grant_guild', 'payload': {'uid': UID}})
+        self.assertTrue(ok, error)
+        self.assertEqual(self.query.group_members['7'], {'15'})
+
+        restarted = self.configure()
+        self.assertEqual(restarted, guild)
+        bot = Bot(lambda: self.query, FakeApi(), CONFIG, guild=restarted)
+        bot.query = self.query
+        self.assertTrue(bot.run_task({'type': 'revoke_guild', 'payload': {'uid': UID}})[0])
+        self.assertEqual(self.query.group_members['7'], set())
+        self.assertNotIn(other, self.query.group_members)
+        names = {g['sgid']: g['name'] for g in self.query.groups}
+        self.assertEqual(names['7'], 'Северный ветер')
+
+    def test_change_config_name_on_existing_installation(self):
+        self.query = prepared_server()
+        self.query.group_members['7'] = {'15'}
+        for name in ('Северный ветер', 'Ветераны'):
+            self.configure(guild_group=name)
+            self.assertEqual(next(g['sgid'] for g in self.query.groups if g['name'] == name), '7')
+            self.assertEqual(self.query.group_members['7'], {'15'})
+
+    def test_legacy_rename_requires_exact_name_on_first_run(self):
+        self.query.command('servergrouprename', sgid='7', name='Ветераны')
+        with self.assertRaisesRegex(SystemExit, 'guild_group'):
+            self.configure()
+        self.assertNotIn('servergroupadd', self.query.commands)
+        self.assertEqual(self.configure(guild_group='Ветераны')['sgid'], '7')
+
+    def test_deleted_group_is_not_rebound_to_another_with_same_name(self):
+        self.configure()
+        self.query.command('servergroupdel', sgid='7', force=1)
+        self.query.command('servergroupadd', name='Член гильдии')
+        with self.assertRaisesRegex(SystemExit, 'ID 7'):
+            self.configure()
+
+    def test_configured_name_in_use_keeps_both_groups(self):
+        self.configure()
+        self.query.command('servergroupadd', name='Ветераны')
+        with self.assertRaisesRegex(SystemExit, 'занято'):
+            self.configure(guild_group='Ветераны')
+        self.assertEqual(self.configure()['sgid'], '7')
+
+
 class GuildGroupMergeTests(unittest.TestCase):
     def test_empty_separate_group_replaced_by_normal(self):
         query = FakeQuery()
@@ -278,9 +349,10 @@ class GuildGroupMergeTests(unittest.TestCase):
 
 class TaskTests(unittest.TestCase):
     def setUp(self):
-        self.query = prepared_server()
+        self.query = FakeQuery()
+        guild = Setup(self.query, CONFIG, log=lambda *_: None).run()
         self.api = FakeApi()
-        self.bot = Bot(lambda: self.query, self.api, CONFIG, log=lambda *_: None)
+        self.bot = Bot(lambda: self.query, self.api, CONFIG, guild=guild, log=lambda *_: None)
         self.bot.query = self.query
         self.guild_sgid = next(g['sgid'] for g in self.query.groups if g['name'] == 'Член гильдии')
 
@@ -316,6 +388,15 @@ class TaskTests(unittest.TestCase):
         ok, _, error = self.run_task('grant_guild', uid='Z' * 27 + '=')
         self.assertFalse(ok)
         self.assertIn('ещё не заходил', error)
+
+    def test_reconnect_to_other_server_does_not_use_old_group_id(self):
+        self.query.server_uid = 'other-server'
+        for action in ('grant_guild', 'revoke_guild'):
+            ok, _, error = self.run_task(action, uid=UID)
+            self.assertFalse(ok)
+            self.assertIn('Сервер TeamSpeak изменился', error)
+        self.assertNotIn('servergroupaddclient', self.query.commands)
+        self.assertNotIn('servergroupdelclient', self.query.commands)
 
     def test_create_and_delete_room(self):
         ok, data, _ = self.run_task('create_room', name='Комната Аквилона', owner_uid=UID)

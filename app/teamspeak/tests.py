@@ -162,6 +162,20 @@ class LinkFlowTests(TestCase):
         grant = TsTask.objects.get(user=self.user, type='grant_guild')
         self.assertEqual(grant.payload['uid'], UID_B)
 
+    def test_reopen_confirm_link_after_failed_grant(self):
+        self.client.post(reverse('teamspeak:request_access'))
+        link = TsLink.objects.get(user=self.user)
+        url = reverse('teamspeak:confirm', args=[link.token])
+        self.client.get(url)
+        TsTask.objects.filter(user=self.user, type='grant_guild').update(status='failed')
+        self.client.get(url)
+        self.client.get(url)
+        grants = TsTask.objects.filter(user=self.user, type='grant_guild', payload__uid=UID_A)
+        self.assertEqual(list(grants.values_list('status', flat=True)), ['pending', 'failed'])
+        grants.update(status='done')
+        self.client.get(url)
+        self.assertEqual(grants.count(), 2)
+
     def test_legacy_pending_link_requires_current_membership(self):
         self.user.groups.clear()
         link = TsLink.objects.create(user=self.user, uid=UID_B, token=TsLink.new_token())

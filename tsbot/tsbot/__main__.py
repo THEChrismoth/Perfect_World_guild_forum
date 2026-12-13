@@ -7,6 +7,7 @@ setup — только настроить сервер и выйти
 import os
 import sys
 from functools import partial
+from pathlib import Path
 
 from .bot import Bot
 from .query import QueryError, connect
@@ -40,7 +41,8 @@ def main():
             f'Не удалось войти в ServerQuery: {error}. Проверьте TS3_SERVERADMIN_PASSWORD'
         )
 
-    Setup(query, config, log=log).run()
+    ts_data_dir = Path(os.environ.get('TS3_DATA_DIR', '/ts3data'))
+    guild = Setup(query, config, log=log).run(ts_data_dir / 'guild-group.json')
     if mode == 'setup':
         query.close()
         return
@@ -58,7 +60,8 @@ def main():
         connect_query,
         SiteApi(os.environ.get('SITE_URL', 'http://web:8000'), token),
         config,
-        ts_data_dir=os.environ.get('TS3_DATA_DIR', '/ts3data'),
+        guild=guild,
+        ts_data_dir=ts_data_dir,
         log=log,
     )
     bot.query = query
