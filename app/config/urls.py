@@ -1,3 +1,5 @@
+from pathlib import Path
+
 from django.contrib import admin
 from django.urls import path, include
 from django.contrib.auth import views as auth_views
@@ -9,6 +11,21 @@ from core.home import home
 from core.attendance import attendance_stats
 from notifications.push_views import push_worker
 from profiles.arena import arena_list
+
+
+def public_media_patterns():
+    """Раздавать при разработке те же публичные каталоги, что и Caddy на сервере."""
+    patterns = []
+    for directory in ('avatars', 'site', 'forum/posts', 'auction/lots'):
+        patterns.extend(
+            static(
+                f'{settings.MEDIA_URL}{directory}/',
+                login_not_required(serve),
+                document_root=Path(settings.MEDIA_ROOT) / directory,
+            )
+        )
+    return patterns
+
 
 urlpatterns = [
     path('admin/', admin.site.urls),
@@ -38,5 +55,4 @@ urlpatterns = [
     path('api/tsbot/', include('teamspeak.api_urls')),
     # Вход в демо-роли. Без DEMO_MODE отвечает 404.
     path('demo/', include('demo.urls')),
-    # Загруженные файлы при разработке (на сервере их отдаёт Caddy). Без входа — там же иконка сайта для страницы входа.
-] + static(settings.MEDIA_URL, login_not_required(serve), document_root=settings.MEDIA_ROOT)
+] + public_media_patterns()

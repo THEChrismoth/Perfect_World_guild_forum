@@ -15,7 +15,7 @@ from .models import AuctionLot, AuctionBid, PointsTransaction
 class AuctionTestCase(TestCase):
     def setUp(self):
         # Аукцион открыт только членам гильдии.
-        self.guild = Group.objects.create(name=GUILD_GROUP)
+        self.guild = Group.objects.get(name=GUILD_GROUP)
         self.alice = self.make_user('alice', 100)
         self.bob = self.make_user('bob', 100)
         self.lot = AuctionLot.objects.create(

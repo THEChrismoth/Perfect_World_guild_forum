@@ -14,6 +14,28 @@ from .models import SiteSettings
 from .secrets import SECRET_PREFIX
 
 
+class GuildGroupTests(TestCase):
+    def test_migrate_provisions_group_and_preserves_existing_members_and_permissions(self):
+        from django.contrib.auth.models import Group, Permission
+
+        from .roles import GUILD_GROUP
+
+        group = Group.objects.get(name=GUILD_GROUP)
+        self.assertFalse(group.user_set.exists())
+        self.assertFalse(group.permissions.exists())
+        group.delete()
+        call_command('migrate', verbosity=0, interactive=False)
+        group = Group.objects.get(name=GUILD_GROUP)
+        user = User.objects.create_user('member')
+        user.groups.add(group)
+        permission = Permission.objects.get(codename='view_user', content_type__app_label='auth')
+        group.permissions.add(permission)
+        call_command('migrate', verbosity=0, interactive=False)
+        self.assertEqual(Group.objects.get(name=GUILD_GROUP).pk, group.pk)
+        self.assertTrue(user.groups.filter(pk=group.pk).exists())
+        self.assertTrue(group.permissions.filter(pk=permission.pk).exists())
+
+
 class PluralTests(SimpleTestCase):
     def test_russian_plural_forms(self):
         from .dashboard import _plural
@@ -50,7 +72,7 @@ class DashboardTests(TestCase):
         from reception.models import Application
 
         self.admin = User.objects.create_superuser('admin', password='pass')
-        guild = Group.objects.create(name='Член гильдии')
+        guild = Group.objects.get(name='Член гильдии')
         member = User.objects.create_user('member', password='pass')
         member.groups.add(guild)
         candidate = User.objects.create_user('candidate', password='pass')
@@ -315,7 +337,7 @@ class SiteNavTests(TestCase):
     def test_current_section_highlighted(self):
         from django.contrib.auth.models import Group
 
-        self.user.groups.add(Group.objects.create(name='Член гильдии'))
+        self.user.groups.add(Group.objects.get(name='Член гильдии'))
 
         self.assertEqual(self.current_items('/'), ['Главная'])
         self.assertEqual(self.current_items(reverse('index')), ['Форум'])
@@ -333,7 +355,7 @@ class SiteNavTests(TestCase):
         from django.contrib.auth.models import Group
 
         self.assertContains(self.client.get('/'), f'href="{reverse("reception:my_applications")}"')
-        self.user.groups.add(Group.objects.create(name='Член гильдии'))
+        self.user.groups.add(Group.objects.get(name='Член гильдии'))
         self.assertContains(self.client.get('/'), f'href="{reverse("reception:application_list")}"')
 
     def test_unread_notifications_badge(self):
@@ -471,7 +493,7 @@ class ModeratorRoleTests(TestCase):
     def test_other_groups_do_not_touch_staff(self):
         from django.contrib.auth.models import Group
 
-        other = Group.objects.create(name='Член гильдии')
+        other = Group.objects.get(name='Член гильдии')
         self.user.is_staff = True
         self.user.save()
         self.user.groups.add(other)

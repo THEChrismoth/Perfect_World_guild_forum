@@ -90,7 +90,7 @@ def confirm(request, token):
     if confirmed:
         messages.success(
             request,
-            'TeamSpeak привязан! Бот выдаст вам группу «Член гильдии» в течение нескольких секунд.',
+            'TS3 ID подтверждён. Боту отправлен запрос на доступ к комнатам гильдии.',
         )
     else:
         messages.info(request, 'TS3 ID уже подтверждён')

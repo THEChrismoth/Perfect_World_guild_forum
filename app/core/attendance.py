@@ -111,8 +111,11 @@ def _player_rows(players, events, skirmishes):
     """Свести ответы, приглашения без ответа и фактическую явку без повторного счёта."""
     rows = {pk: PlayerAttendance(pk, name) for pk, name in players.values_list('pk', 'username')}
     present = EventPresence.objects.filter(
-        minutes__gte=Coalesce(
-            'notification__final_min_minutes', 'notification__event_type__min_presence_minutes'
+        Q(notification__attendance_source=EventNotification.AttendanceSource.MANUAL)
+        | Q(
+            minutes__gte=Coalesce(
+                'notification__final_min_minutes', 'notification__event_type__min_presence_minutes'
+            )
         ),
     )
     for group in (

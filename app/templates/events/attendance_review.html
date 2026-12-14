@@ -1,0 +1,16 @@
+{% extends 'events/base_events.html' %}
+{% block events_content %}
+<div class="ev-editor">
+  <header class="ui-page-head"><div><h1 class="ui-page-title">Проверить явку</h1><p class="ui-page-sub">{{ notification.event_type.name }} · {{ notification.event_date|date:"d.m.Y" }}</p></div></header>
+  <form method="post" class="ui-card ui-form">
+    {% csrf_token %}{{ form.non_field_errors }}
+    <p>TeamSpeak не прислал отчёт. Отметьте тех, кто пришёл. Остальные будут учтены как отсутствовавшие. При подтверждении применятся награды и штрафы этого ивента.</p>
+    <div class="ui-field" role="group" aria-labelledby="present-label"><strong id="present-label">Кто присутствовал</strong>
+      <div class="ev-player-options">{% for option in form.present %}<label class="ev-player-choice">{{ option.tag }}<span>{{ option.choice_label }}</span></label>{% empty %}<p>Список игроков пуст.</p>{% endfor %}</div>
+      {{ form.present.errors }}
+    </div>
+    <label class="ev-player-choice">{{ form.confirmed }} <span>{{ form.confirmed.label }}</span></label>{{ form.confirmed.errors }}
+    <div class="ui-page-actions"><button class="ui-btn ui-btn-primary" type="submit">Подтвердить итоги</button><a class="ui-btn ui-btn-secondary" href="{% url 'events:vote_results' notification.pk %}">Отмена</a></div>
+  </form>
+</div>
+{% endblock %}

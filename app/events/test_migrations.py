@@ -6,6 +6,42 @@ from django.test import TransactionTestCase
 from django.utils import timezone
 
 
+class AttendanceSourceMigrationTests(TransactionTestCase):
+    def test_existing_minutes_identify_report_without_reopening_closed_events(self):
+        before = [('events', '0010_final_attendance_threshold'), ('teamspeak', '0001_initial')]
+        after = [('events', '0011_attendance_source')]
+        executor = MigrationExecutor(connection)
+        executor.migrate(before)
+        try:
+            old = executor.loader.project_state(before).apps
+            kind = old.get_model('events', 'EventType').objects.create(name='Сбор', slug='gather')
+            dates = old.get_model('events', 'EventNotification').objects
+            today = timezone.localdate()
+            marked = dates.create(event_type=kind, event_date=today)
+            silent = dates.create(event_type=kind, event_date=today - timedelta(days=1))
+            now = timezone.now()
+            closed = dates.create(
+                event_type=kind, event_date=today - timedelta(days=2), points_processed_at=now
+            )
+            player = old.get_model('auth', 'User').objects.create(username='member')
+            old.get_model('teamspeak', 'EventPresence').objects.create(
+                notification=marked, user=player, minutes=2
+            )
+            executor = MigrationExecutor(connection)
+            executor.migrate(after)
+            dates = (
+                executor.loader.project_state(after)
+                .apps.get_model('events', 'EventNotification')
+                .objects
+            )
+            self.assertEqual(dates.get(pk=marked.pk).attendance_source, 'ts')
+            self.assertEqual(dates.get(pk=silent.pk).attendance_source, '')
+            self.assertEqual(dates.get(pk=closed.pk).points_processed_at, now)
+        finally:
+            executor = MigrationExecutor(connection)
+            executor.migrate(executor.loader.graph.leaf_nodes())
+
+
 class FinalAttendanceThresholdMigrationTests(TransactionTestCase):
     def test_only_closed_dates_inherit_their_event_type_threshold(self):
         before = [('events', '0009_event_admin_labels')]

@@ -36,7 +36,7 @@ class NotificationHtmlTests(TestCase):
         self.assertNotIn('Проголосовать', other.message)
 
         # Приглашение на ивент — «Проголосовать».
-        user.groups.add(Group.objects.create(name='Член гильдии'))
+        user.groups.add(Group.objects.get(name='Член гильдии'))
         event_type = EventType.objects.create(name='МТВ')
         invitation = EventNotification.objects.create(
             event_type=event_type,

@@ -20,7 +20,7 @@ import sqlite3
 import subprocess
 import tarfile
 import tempfile
-from contextlib import closing
+from contextlib import closing, contextmanager, nullcontext
 from pathlib import Path
 
 from django.conf import settings
@@ -41,6 +41,7 @@ ARCHIVE_PREFIX = 'backup-'
 ARCHIVE_SUFFIX = '.tar.gz'
 ENCRYPTED_ARCHIVE_SUFFIX = ARCHIVE_SUFFIX + ENCRYPTED_SUFFIX
 PARTIAL_SUFFIX = '.part'
+RESTORE_DIR = '.guild-restore'
 
 
 def is_archive_name(name):
@@ -184,8 +185,20 @@ def _build_archive(backup, include_media):
             archive.add(tmp_dir / 'manifest.json', arcname='manifest.json')
             archive.add(tmp_dir / db_file, arcname=db_file)
             media_root = Path(settings.MEDIA_ROOT)
-            if include_media and media_root.exists():
-                archive.add(media_root, arcname='media')
+            if include_media and not media_root.exists():
+                # Даже пустой набор файлов должен отличаться от неполного архива.
+                directory = tarfile.TarInfo('media')
+                directory.type = tarfile.DIRTYPE
+                directory.mode = 0o755
+                archive.addfile(directory)
+            elif include_media:
+
+                def check_media(item):
+                    if item.name == f'media/{RESTORE_DIR}':
+                        raise BackupError('Восстановление файлов не завершено')
+                    return item
+
+                archive.add(media_root, arcname='media', filter=check_media)
 
         try:
             if encrypt:
@@ -395,7 +408,61 @@ def sync_journal_with_files():
 # ---------- Восстановление ----------
 
 
-def _restore_sqlite(db_file, target):
+@contextmanager
+def _replace_media(source, log):
+    """Подготовить файлы на томе media и сохранить прежние до завершения операции с базой."""
+    root = Path(settings.MEDIA_ROOT)
+    root.mkdir(parents=True, exist_ok=True)
+    work = root / RESTORE_DIR
+    if source.is_symlink() or not source.is_dir() or os.path.lexists(source / RESTORE_DIR):
+        raise BackupError('Некорректный каталог media в архиве')
+    try:
+        work.mkdir(mode=0o700)
+    except FileExistsError as error:
+        raise BackupError(
+            f'Найдены файлы предыдущего восстановления в {work}. Проверьте их перед повтором.'
+        ) from error
+
+    incoming, previous = work / 'incoming', work / 'previous'
+    cleanup = True
+    try:
+        log('Подготавливаю загруженные файлы...')
+        shutil.copytree(source, incoming)
+        previous.mkdir()
+        installed = []
+        try:
+            # Корень media может быть точкой монтирования. Переименования внутри тома не копируют данные.
+            for child in list(root.iterdir()):
+                if child != work:
+                    child.rename(previous / child.name)
+            for child in list(incoming.iterdir()):
+                installed.append(child.rename(root / child.name))
+            yield
+        except Exception:
+            try:
+                for child in reversed(installed):
+                    child.rename(incoming / child.name)
+                for child in list(previous.iterdir()):
+                    child.rename(root / child.name)
+            except OSError as error:
+                cleanup = False
+                raise BackupError(
+                    f'Не удалось вернуть прежние файлы. Данные сохранены в {work}.'
+                ) from error
+            raise
+    except (KeyboardInterrupt, SystemExit):
+        # Запись базы уже могла завершиться. Оставляем обе версии для проверки.
+        cleanup = False
+        raise
+    finally:
+        if cleanup:
+            try:
+                shutil.rmtree(work)
+            except OSError as error:
+                log(f'Не удалось удалить рабочий каталог {work}: {error}')
+
+
+def _restore_sqlite(db_file, target, media_swap):
     """Проверить снимок SQLite до открытия рабочей базы на запись."""
     try:
         with closing(sqlite3.connect(f'{db_file.as_uri()}?mode=ro', uri=True)) as source:
@@ -407,9 +474,10 @@ def _restore_sqlite(db_file, target):
             if source.execute('PRAGMA integrity_check(1)').fetchone() != ('ok',):
                 raise BackupError('Копия SQLite не прошла проверку целостности')
 
-            connection.close()
-            with closing(sqlite3.connect(target)) as destination:
-                source.backup(destination)
+            with media_swap:
+                connection.close()
+                with closing(sqlite3.connect(target)) as destination:
+                    source.backup(destination)
     except sqlite3.DatabaseError as error:
         raise BackupError(f'Не удалось восстановить базу SQLite: {error}') from error
 
@@ -417,8 +485,8 @@ def _restore_sqlite(db_file, target):
 def restore_backup(archive_path, restore_media=True, log=print):
     """Восстановить базу и выбранные загруженные файлы из архива копии.
 
-    Текущие данные базы заменяются. При восстановлении media содержимое её каталога
-    очищается перед копированием. Соединение Django с базой закрывается.
+    При восстановлении media прежние файлы сохраняются до успешной записи базы.
+    Соединение Django с базой закрывается перед записью.
 
     Args:
         archive_path: Путь локального архива сайта, в том числе зашифрованного GPG.
@@ -481,6 +549,14 @@ def restore_backup(archive_path, restore_media=True, log=print):
         ):
             raise BackupError(f'В архиве отсутствует ожидаемый файл базы {filename}')
         db = settings.DATABASES['default']
+        media_src = tmp_dir / 'media'
+        media_swap = nullcontext()
+        if restore_media and manifest.get('includes_media'):
+            if not media_src.is_dir():
+                raise BackupError(
+                    'В архиве заявлены загруженные файлы, но нет каталога media. Для восстановления только базы укажите --no-media.'
+                )
+            media_swap = _replace_media(media_src, log)
 
         if engine == 'postgresql':
             if db['ENGINE'] != 'django.db.backends.postgresql':
@@ -507,10 +583,13 @@ def restore_backup(archive_path, restore_media=True, log=print):
             if db.get('USER'):
                 command.append(f'--username={db["USER"]}')
             command.append(str(db_file))
-            connection.close()
-            result = subprocess.run(command, env=env, capture_output=True, text=True)
-            if result.returncode != 0:
-                raise BackupError(f'pg_restore завершился с ошибкой: {result.stderr.strip()}')
+            with media_swap:
+                connection.close()
+                result = subprocess.run(
+                    command, env=env, capture_output=True, text=True, check=False
+                )
+                if result.returncode != 0:
+                    raise BackupError(f'pg_restore завершился с ошибкой: {result.stderr.strip()}')
         else:
             if db['ENGINE'] != 'django.db.backends.sqlite3':
                 raise BackupError(
@@ -518,19 +597,6 @@ def restore_backup(archive_path, restore_media=True, log=print):
                     'Перенесите данные через dumpdata/loaddata (см. docs/DEVELOPMENT.md)'
                 )
             log('Восстанавливаю базу данных SQLite...')
-            _restore_sqlite(db_file, db['NAME'])
-
-        media_src = tmp_dir / 'media'
-        if restore_media and manifest.get('includes_media') and media_src.exists():
-            log('Восстанавливаю загруженные файлы...')
-            media_root = Path(settings.MEDIA_ROOT)
-            media_root.mkdir(parents=True, exist_ok=True)
-            # Очищаем содержимое, а не саму папку: в Docker это точка монтирования тома.
-            for child in media_root.iterdir():
-                if child.is_dir():
-                    shutil.rmtree(child)
-                else:
-                    child.unlink()
-            shutil.copytree(media_src, media_root, dirs_exist_ok=True)
+            _restore_sqlite(db_file, db['NAME'], media_swap)
 
     return manifest

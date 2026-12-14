@@ -1,11 +1,11 @@
 from django.contrib import admin, messages
 from django.core.exceptions import PermissionDenied
-from django.http import HttpResponseRedirect
+from django.http import FileResponse, Http404, HttpResponseRedirect
 from django.shortcuts import get_object_or_404
 from django.template.response import TemplateResponse
 from django.urls import path, reverse
 from django.utils.html import format_html
-from django.views.decorators.http import require_POST
+from django.views.decorators.http import require_POST, require_safe
 
 from core.admin_mixins import NoRelatedPopupsMixin
 from core.roles import GUILD_GROUP
@@ -54,11 +54,45 @@ class ApplicationAdmin(NoRelatedPopupsMixin, admin.ModelAdmin):
     def get_urls(self):
         return [
             path(
+                '<int:object_id>/screenshot/<str:kind>/',
+                self.admin_site.admin_view(require_safe(self.screenshot_view)),
+                name='reception_application_screenshot',
+            ),
+            path(
                 '<int:object_id>/decision/',
                 self.admin_site.admin_view(require_POST(self.decision_view)),
                 name='reception_application_decision',
             ),
         ] + super().get_urls()
+
+    def screenshot_view(self, request, object_id, kind):
+        """Открыть администратору скриншот указанного сета из заявки."""
+        if not request.user.is_superuser:
+            raise PermissionDenied
+        if kind not in ('pa', 'pz'):
+            raise Http404
+        application = get_object_or_404(Application, pk=object_id)
+        shot = application.screenshot_pa if kind == 'pa' else application.screenshot_pz
+        if not shot:
+            raise Http404
+        try:
+            stream = shot.storage.open(shot.name, 'rb')
+        except FileNotFoundError as exc:
+            raise Http404 from exc
+        response = FileResponse(stream, filename=shot.name.rsplit('/', 1)[-1])
+        # При открытии вложения в отдельной вкладке браузер должен показывать только изображение.
+        response['Content-Security-Policy'] = "default-src 'none'; sandbox"
+        if response['Content-Type'] not in (
+            'image/png',
+            'image/jpeg',
+            'image/gif',
+            'image/webp',
+            'image/avif',
+            'image/bmp',
+            'image/tiff',
+        ):
+            response['Content-Type'] = 'application/octet-stream'
+        return response
 
     def change_view(self, request, object_id, form_url='', extra_context=None):
         """Показать заявку целиком с обсуждением и кнопками решения вместо формы редактирования."""

@@ -1,3 +1,12 @@
+# Каждый публичный раздел видит только свой каталог внутри общего тома media.
+(public_uploads) {
+	handle_path /media/{args[0]}/* {
+		root * /srv/uploads/{args[0]}
+		header X-Content-Type-Options nosniff
+		file_server
+	}
+}
+
 # Caddy сам получает и продлевает HTTPS-сертификаты Let's Encrypt для доменов из DOMAIN.
 # Для проверки на своем компьютере можно указать DOMAIN=localhost — будет локальный сертификат.
 {$DOMAIN} {
@@ -19,11 +28,12 @@
 		file_server
 	}
 
-	# Загруженные пользователями файлы.
-	handle_path /media/* {
-		root * /srv/media
-		header X-Content-Type-Options "nosniff"
-		file_server
+	import public_uploads avatars
+	import public_uploads site
+	import public_uploads forum/posts
+	import public_uploads auction/lots
+	handle /media/* {
+		respond 404
 	}
 
 	# Всё остальное — в Django.

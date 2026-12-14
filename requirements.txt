@@ -24,7 +24,7 @@ cryptography==50.0.2
     #   pywebpush
 dj-database-url==3.1.2
     # via perfect-world-guild-forum
-django==6.0.4
+django==6.0.11
     # via
     #   dj-database-url
     #   perfect-world-guild-forum

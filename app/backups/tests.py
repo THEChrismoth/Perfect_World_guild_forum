@@ -453,7 +453,7 @@ class YandexClientTests(TestCase):
 
 @NOT_ENCRYPTED
 class RestoreTests(TempDirsMixin, TestCase):
-    def make_archive(self, database):
+    def make_archive(self, database, engine='sqlite', with_media=True):
         work = self.tmp / 'work'
         (work / 'media' / 'posts').mkdir(parents=True, exist_ok=True)
         (work / 'media' / 'posts' / 'restored.png').write_bytes(b'restored')
@@ -461,18 +461,21 @@ class RestoreTests(TempDirsMixin, TestCase):
             json.dumps(
                 {
                     'created_at': '2026-10-19T04:00:00+03:00',
-                    'database_engine': 'sqlite',
-                    'database_file': 'database.sqlite3',
+                    'database_engine': engine,
+                    'database_file': 'database.sqlite3' if engine == 'sqlite' else 'database.dump',
                     'includes_media': True,
                 }
             )
         )
         archive_path = self.tmp / 'backup-test.tar.gz'
         with tarfile.open(archive_path, 'w:gz') as archive:
-            for name in ('manifest.json', 'media'):
-                archive.add(work / name, arcname=name)
+            archive.add(work / 'manifest.json', arcname='manifest.json')
+            if with_media:
+                archive.add(work / 'media', arcname='media')
             if database is not None:
-                archive.add(database, arcname='database.sqlite3')
+                archive.add(
+                    database, arcname='database.sqlite3' if engine == 'sqlite' else 'database.dump'
+                )
         return archive_path
 
     def test_restore_sqlite_and_media(self):
@@ -530,6 +533,141 @@ class RestoreTests(TempDirsMixin, TestCase):
                     self.assertEqual(target_db.read_bytes(), original)
                     self.assertEqual((self.media_root / 'avatars' / 'a.png').read_bytes(), b'png')
                     self.assertFalse((self.media_root / 'posts' / 'restored.png').exists())
+
+    def test_media_copy_failure_preserves_live_files_and_database(self):
+        snapshot = self.tmp / 'snapshot.sqlite3'
+        with closing(sqlite3.connect(snapshot)) as conn, conn:
+            conn.execute('CREATE TABLE django_migrations (id INTEGER PRIMARY KEY)')
+        target = self.tmp / 'site.sqlite3'
+        with closing(sqlite3.connect(target)) as conn, conn:
+            conn.execute('CREATE TABLE original (id INTEGER PRIMARY KEY)')
+        original = target.read_bytes()
+        archive = self.make_archive(snapshot)
+        with (
+            mock.patch.dict(
+                settings.DATABASES['default'], ENGINE='django.db.backends.sqlite3', NAME=str(target)
+            ),
+            mock.patch('backups.services.connection'),
+            mock.patch('backups.services.shutil.copytree', side_effect=OSError('disk full')),
+            self.assertRaisesRegex(OSError, 'disk full'),
+        ):
+            services.restore_backup(archive, log=lambda *_: None)
+        self.assertEqual(target.read_bytes(), original)
+        self.assertEqual((self.media_root / 'avatars' / 'a.png').read_bytes(), b'png')
+        self.assertEqual([p.name for p in self.media_root.iterdir()], ['avatars'])
+
+    def test_partial_media_switch_rolls_back_before_pg_restore(self):
+        dump = self.tmp / 'dump'
+        dump.touch()
+        (self.tmp / 'work' / 'media' / 'avatars').mkdir(parents=True)
+        (self.tmp / 'work' / 'media' / 'avatars' / 'a.png').write_bytes(b'new avatar')
+        archive = self.make_archive(dump, engine='postgresql')
+        rename = Path.rename
+        installed = []
+
+        def interrupt_second_install(path, target):
+            if path.parent.name == 'incoming' and target.parent == self.media_root:
+                if installed:
+                    raise OSError('Ошибка при замене')
+                installed.append(path.name)
+            return rename(path, target)
+
+        with (
+            mock.patch.dict(settings.DATABASES['default'], ENGINE='django.db.backends.postgresql'),
+            mock.patch.object(Path, 'rename', interrupt_second_install),
+            mock.patch('backups.services.subprocess.run') as pg_restore,
+            self.assertRaisesRegex(OSError, 'Ошибка при замене'),
+        ):
+            services.restore_backup(archive, log=lambda *_: None)
+        pg_restore.assert_not_called()
+        self.assertEqual([p.name for p in self.media_root.iterdir()], ['avatars'])
+        self.assertEqual((self.media_root / 'avatars' / 'a.png').read_bytes(), b'png')
+
+    def test_failed_pg_restore_returns_previous_media_and_allows_retry(self):
+        dump = self.tmp / 'dump'
+        dump.touch()
+        archive = self.make_archive(dump, engine='postgresql')
+
+        def failed_restore(command, **kwargs):
+            self.assertIn('--single-transaction', command)
+            self.assertEqual((self.media_root / 'posts' / 'restored.png').read_bytes(), b'restored')
+            return mock.Mock(returncode=1, stderr='ошибка дампа')
+
+        with (
+            mock.patch.dict(settings.DATABASES['default'], ENGINE='django.db.backends.postgresql'),
+            mock.patch('backups.services.connection'),
+            mock.patch('backups.services.subprocess.run', side_effect=failed_restore) as run,
+        ):
+            with self.assertRaisesRegex(services.BackupError, 'ошибка дампа'):
+                services.restore_backup(archive, log=lambda *_: None)
+            self.assertEqual([p.name for p in self.media_root.iterdir()], ['avatars'])
+            self.assertEqual((self.media_root / 'avatars' / 'a.png').read_bytes(), b'png')
+            run.side_effect = None
+            run.return_value.returncode = 0
+            services.restore_backup(archive, log=lambda *_: None)
+            self.assertEqual([p.name for p in self.media_root.iterdir()], ['posts'])
+
+    def test_missing_declared_media_requires_explicit_database_only_restore(self):
+        dump = self.tmp / 'dump'
+        dump.touch()
+        archive = self.make_archive(dump, engine='postgresql', with_media=False)
+        with (
+            mock.patch.dict(settings.DATABASES['default'], ENGINE='django.db.backends.postgresql'),
+            mock.patch('backups.services.connection'),
+            mock.patch(
+                'backups.services.subprocess.run', return_value=mock.Mock(returncode=0)
+            ) as run,
+        ):
+            with self.assertRaisesRegex(services.BackupError, 'нет каталога media'):
+                services.restore_backup(archive, log=lambda *_: None)
+            run.assert_not_called()
+            services.restore_backup(archive, restore_media=False, log=lambda *_: None)
+            run.assert_called_once()
+        self.assertEqual((self.media_root / 'avatars' / 'a.png').read_bytes(), b'png')
+
+    def test_interrupted_rollback_keeps_previous_files_and_blocks_another_restore(self):
+        dump = self.tmp / 'dump'
+        dump.touch()
+        archive = self.make_archive(dump, engine='postgresql')
+        rename = Path.rename
+        work = self.media_root / services.RESTORE_DIR
+
+        def fail_rollback(path, target):
+            if path.parent == work / 'previous':
+                raise OSError('Ошибка тома')
+            return rename(path, target)
+
+        with (
+            mock.patch.dict(settings.DATABASES['default'], ENGINE='django.db.backends.postgresql'),
+            mock.patch('backups.services.connection'),
+            mock.patch(
+                'backups.services.subprocess.run',
+                return_value=mock.Mock(returncode=1, stderr='ошибка дампа'),
+            ) as run,
+            mock.patch.object(Path, 'rename', fail_rollback),
+        ):
+            with self.assertRaisesRegex(services.BackupError, 'Данные сохранены'):
+                services.restore_backup(archive, log=lambda *_: None)
+            with self.assertRaisesRegex(services.BackupError, 'предыдущего восстановления'):
+                services.restore_backup(archive, log=lambda *_: None)
+            run.assert_called_once()
+        self.assertEqual((work / 'previous' / 'avatars' / 'a.png').read_bytes(), b'png')
+
+    def test_interrupt_during_database_restore_retains_previous_files(self):
+        dump = self.tmp / 'dump'
+        dump.touch()
+        with (
+            mock.patch.dict(settings.DATABASES['default'], ENGINE='django.db.backends.postgresql'),
+            mock.patch('backups.services.connection'),
+            mock.patch('backups.services.subprocess.run', side_effect=KeyboardInterrupt),
+            self.assertRaises(KeyboardInterrupt),
+        ):
+            services.restore_backup(
+                self.make_archive(dump, engine='postgresql'), log=lambda *_: None
+            )
+        previous = self.media_root / services.RESTORE_DIR / 'previous'
+        self.assertEqual((previous / 'avatars' / 'a.png').read_bytes(), b'png')
+        self.assertEqual((self.media_root / 'posts' / 'restored.png').read_bytes(), b'restored')
 
     def test_not_a_backup(self):
         bad = self.tmp / 'bad.tar.gz'
