@@ -71,7 +71,7 @@ class PushDeliveryTests(TestCase):
         self.assertEqual(pending.subscription, self.subscription)
 
     def test_event_and_group_notifications_use_the_shared_queue(self):
-        self.user.groups.add(Group.objects.create(name='Член гильдии'))
+        self.user.groups.add(Group.objects.get(name='Член гильдии'))
         other = User.objects.create_user(username='other')
         other.groups.add(Group.objects.get(name='Член гильдии'))
         event_type = EventType.objects.create(name='Сбор')

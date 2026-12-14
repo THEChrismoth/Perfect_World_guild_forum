@@ -15,7 +15,9 @@ class CoreConfig(AppConfig):
         from django.db.models.signals import post_migrate
 
         from . import signals  # noqa: F401
-        from .roles import ensure_moderator_group
+        from .roles import ensure_guild_group, ensure_moderator_group
+
+        post_migrate.connect(ensure_guild_group, sender=self, dispatch_uid='core.ensure_guild_group')
 
         # Без sender: права приложений создаются после миграций каждого из них,
         # группа дополняется на каждом шаге (повторно ничего не дублируется).

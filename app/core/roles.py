@@ -17,6 +17,11 @@ from django.core.exceptions import PermissionDenied
 GUILD_GROUP = 'Член гильдии'
 
 
+def ensure_guild_group(using, **kwargs):
+    """Создать группу членов гильдии при миграциях выбранной базы."""
+    Group.objects.using(using).get_or_create(name=GUILD_GROUP)
+
+
 def is_guild_member(user):
     """Проверить членство в гильдии с равным доступом для суперпользователя."""
     if not user.is_authenticated:

@@ -17,7 +17,7 @@ class CyrillicEventTypeTests(TestCase):
         self.assertNotEqual(first.slug, second.slug)
 
         member = User.objects.create_user('member', password='pass')
-        member.groups.add(Group.objects.create(name=GUILD_GROUP))
+        member.groups.add(Group.objects.get(name=GUILD_GROUP))
         self.client.force_login(member)
         self.assertEqual(self.client.get(reverse('events:event_index')).status_code, 200)
         self.assertEqual(self.client.get(first.get_absolute_url()).status_code, 200)

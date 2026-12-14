@@ -52,7 +52,7 @@ class PostImageTests(ForumTestCase):
 
 class VisibilityTests(ForumTestCase):
     def test_group_restricted_subcategory(self):
-        group = Group.objects.create(name='Член гильдии')
+        group = Group.objects.get(name='Член гильдии')
         self.subcategory.view_groups.add(group)
 
         self.assertFalse(self.subcategory.is_visible_to_user(self.user))

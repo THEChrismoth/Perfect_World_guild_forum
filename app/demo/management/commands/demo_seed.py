@@ -193,7 +193,7 @@ class Command(BaseCommand):
         return user
 
     def create_users(self):
-        self.guild_group = Group.objects.create(name=GUILD_GROUP)
+        self.guild_group, _ = Group.objects.get_or_create(name=GUILD_GROUP)
         admins = admin_group()
 
         self.members = [

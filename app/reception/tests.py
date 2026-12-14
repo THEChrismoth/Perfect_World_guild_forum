@@ -175,7 +175,7 @@ class ApplicationScreenshotTests(TestCase):
         from core.roles import GUILD_GROUP
 
         member = User.objects.create_user('member')
-        member.groups.add(Group.objects.create(name=GUILD_GROUP))
+        member.groups.add(Group.objects.get(name=GUILD_GROUP))
         moderator = User.objects.create_user('moderator', is_staff=True)
         moderator.user_permissions.add(Permission.objects.get(codename='view_application'))
         for user in [None, member, self.application.user, moderator]:
@@ -224,7 +224,7 @@ class GuildMemberReceptionTests(TestCase):
         from django.contrib.auth.models import Group
 
         member = User.objects.create_user('member', password='pass')
-        member.groups.add(Group.objects.create(name='Член гильдии'))
+        member.groups.add(Group.objects.get(name='Член гильдии'))
         self.client.force_login(member)
 
         response = self.client.get(reverse('reception:application_form'))
@@ -239,7 +239,7 @@ class VotingPageTests(TestCase):
         from django.utils import timezone
 
         self.member = User.objects.create_user('member', password='pass')
-        self.member.groups.add(Group.objects.create(name='Член гильдии'))
+        self.member.groups.add(Group.objects.get(name='Член гильдии'))
         self.candidate = User.objects.create_user('candidate', password='pass')
         self.voting = Application.objects.create(
             user=self.candidate,
