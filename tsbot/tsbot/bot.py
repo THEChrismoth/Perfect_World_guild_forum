@@ -45,6 +45,11 @@ class Bot:
             'install_license': self.install_license,
         }
 
+        if 'server_uid' in config:
+            self.handlers.pop('install_license')
+            if not config['manage']:
+                self.handlers = {'verify_link': self.verify_link}
+
     # ----- служебное -----
 
     def ensure_connected(self):
@@ -97,6 +102,8 @@ class Bot:
         )
         for client in clients:
             self.query.command('sendtextmessage', targetmode=1, target=client['clid'], msg=message)
+            if 'server_uid' in self.config:
+                continue
             # Тычок привлекает внимание: личное сообщение легко не заметить.
             self.query.command(
                 'clientpoke',
@@ -129,8 +136,8 @@ class Bot:
     def create_room(self, payload):
         channels = self.query.command('channellist')
         parent_path = self.config.get('rooms_parent', 'Гильдия / Комнаты членов гильдии')
-        parent = find_channel(channels, parent_path)
-        if parent is None:
+        parent = self.config.get('parent') or find_channel(channels, parent_path)
+        if not any(c['cid'] == parent for c in channels):
             raise TaskError(f'На сервере нет раздела «{parent_path}»')
         name = payload['name']
         if any(c['pid'] == parent and c['channel_name'] == name for c in channels):
@@ -168,6 +175,10 @@ class Bot:
         return result
 
     def delete_room(self, payload):
+        if 'parent' in self.config:
+            channel = self.query.command('channelinfo', cid=payload['cid'])[0]
+            if channel['pid'] != self.config['parent']:
+                raise TaskError('Канал вне раздела личных комнат')
         try:
             self.query.command('channeldelete', cid=payload['cid'], force=1)
         except QueryError as error:
@@ -247,14 +258,20 @@ class Bot:
     # ----- присутствие -----
 
     def presence_snapshot(self):
-        paths = channel_paths(self.query.command('channellist'))
+        channels = self.query.command('channellist')
+        paths = channel_paths(channels)
+        allowed = set(paths)
+        if 'server_uid' in self.config:
+            allowed = set(self.config['channels'])
+            while children := {c['cid'] for c in channels if c['pid'] in allowed} - allowed:
+                allowed.update(children)
         return [
             {
                 'uid': c['client_unique_identifier'],
                 'path': paths.get(c['cid'], []),
                 'nickname': c.get('client_nickname', ''),
             }
-            for c in self.online_clients()
+            for c in self.online_clients() if c['cid'] in allowed
         ]
 
     # ----- цикл -----
@@ -286,6 +303,9 @@ class Bot:
             try:
                 self.ensure_connected()
                 state = self.api.state()
+                if 'server_uid' in self.config and not getattr(self, 'ready', False):
+                    Path('/tmp/connected').touch()
+                    self.ready = True
                 if api_error:
                     self.log('Связь с сайтом восстановлена')
                     api_error = None

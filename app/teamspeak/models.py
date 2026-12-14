@@ -70,9 +70,11 @@ class TeamSpeakSettings(models.Model):
 
     @property
     def bot_online(self):
-        return bool(self.bot_last_seen) and timezone.now() - self.bot_last_seen < BOT_ONLINE_TIMEOUT
+        return settings.TS_MODE != 'off' and bool(self.bot_last_seen) and timezone.now() - self.bot_last_seen < BOT_ONLINE_TIMEOUT
 
     def display_address(self, request=None):
+        if settings.TS_MODE == 'external':
+            return settings.TS_VOICE_ADDRESS
         if self.server_address:
             return self.server_address
         if request is not None:
@@ -132,6 +134,7 @@ class TsTask(models.Model):
         ('failed', 'Ошибка'),
     ]
 
+    server_key = models.CharField(max_length=64, default='builtin', editable=False)
     type = models.CharField('Задача', max_length=20, choices=TYPE_CHOICES)
     payload = models.JSONField('Параметры', default=dict)
     status = models.CharField('Статус', max_length=10, choices=STATUS_CHOICES, default='pending')
@@ -159,7 +162,22 @@ class TsTask(models.Model):
 
     @classmethod
     def enqueue(cls, task_type, user=None, **payload):
-        return cls.objects.create(type=task_type, payload=payload, user=user)
+        if task_type not in cls.allowed_types():
+            return None
+        return cls.objects.create(
+            type=task_type, payload=payload, user=user, server_key=settings.TS_SERVER_KEY
+        )
+
+    @classmethod
+    def allowed_types(cls):
+        if settings.TS_MODE == 'off':
+            return set()
+        if not settings.TS_MANAGE:
+            return {'verify_link'}
+        types = {name for name, _ in cls.TYPE_CHOICES}
+        if settings.TS_MODE != 'builtin':
+            types.discard('install_license')
+        return types
 
 
 class TsRoom(models.Model):
@@ -179,6 +197,7 @@ class TsRoom(models.Model):
         verbose_name='Владелец',
     )
     name = models.CharField('Название', max_length=40)
+    server_key = models.CharField(max_length=64, default='builtin', editable=False)
     channel_id = models.PositiveIntegerField('ID канала', null=True, blank=True)
     status = models.CharField('Статус', max_length=10, choices=STATUS_CHOICES, default='creating')
     error = models.TextField('Ошибка', blank=True)

@@ -43,7 +43,7 @@ def bot_api(view):
     @wraps(view)
     def wrapper(request, *args, **kwargs):
         expected = settings.TSBOT_API_TOKEN
-        if not expected:
+        if settings.TS_MODE == 'off' or not expected:
             return JsonResponse(
                 {'error': 'API бота отключено: не задан TSBOT_API_TOKEN'}, status=403
             )
@@ -69,12 +69,15 @@ def state(request):
     now = timezone.now()
     TeamSpeakSettings.objects.update_or_create(pk=1, defaults={'bot_last_seen': now})
 
-    TsTask.objects.filter(status='running', started_at__lt=now - STALE_TASK_AFTER).update(
+    queue = TsTask.objects.filter(
+        server_key=settings.TS_SERVER_KEY, type__in=TsTask.allowed_types()
+    )
+    queue.filter(status='running', started_at__lt=now - STALE_TASK_AFTER).update(
         status='pending'
     )
     with transaction.atomic():
         tasks = list(
-            TsTask.objects.select_for_update()
+            queue.select_for_update()
             .filter(status='pending')
             .order_by('created_at')[:MAX_TASKS_PER_POLL]
         )
@@ -107,7 +110,9 @@ def task_result(request, task_id):
     if data is None:
         return JsonResponse({'error': 'Ожидается JSON'}, status=400)
     try:
-        task = TsTask.objects.get(pk=task_id)
+        task = TsTask.objects.get(
+            pk=task_id, server_key=settings.TS_SERVER_KEY, type__in=TsTask.allowed_types()
+        )
     except TsTask.DoesNotExist:
         return JsonResponse({'error': 'Задача не найдена'}, status=404)
 
@@ -152,6 +157,8 @@ def presence(request):
 @bot_api
 @require_GET
 def license_file(request):
+    if settings.TS_MODE != 'builtin':
+        return JsonResponse({'error': 'Лицензия недоступна'}, status=403)
     ts_settings = TeamSpeakSettings.load()
     if not ts_settings.license_data:
         return JsonResponse({'error': 'Лицензия не загружена'}, status=404)

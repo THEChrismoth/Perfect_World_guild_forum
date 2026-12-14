@@ -1,5 +1,6 @@
 """Постановка задач боту и обработка их результатов на стороне сайта."""
 
+from django.conf import settings
 from django.contrib.auth.models import User
 from django.core.exceptions import PermissionDenied
 from django.db import transaction
@@ -27,7 +28,7 @@ def apply_task_result(task):
         record_issue(ErrorEntry.Issue.TEAMSPEAK_TASK, location=location)
 
     if task.type == 'create_room':
-        room = TsRoom.objects.filter(pk=payload.get('room_id')).first()
+        room = TsRoom.objects.filter(pk=payload.get('room_id'), server_key=task.server_key).first()
         if room:
             if task.status == 'done':
                 room.status = 'active'
@@ -39,7 +40,7 @@ def apply_task_result(task):
             room.save()
 
     elif task.type == 'delete_room':
-        room = TsRoom.objects.filter(pk=payload.get('room_id')).first()
+        room = TsRoom.objects.filter(pk=payload.get('room_id'), server_key=task.server_key).first()
         if room:
             if task.status == 'done':
                 room.delete()
@@ -138,7 +139,7 @@ def confirm_link(user, token):
     link = TsLink.objects.select_for_update().get(user=user, token=token)
     if link.verified:
         last_grant = TsTask.objects.filter(
-            user=user, type='grant_guild', payload__uid=link.uid
+            user=user, server_key=settings.TS_SERVER_KEY, type='grant_guild', payload__uid=link.uid
         ).first()
         if last_grant is None or last_grant.status != 'failed':
             return False

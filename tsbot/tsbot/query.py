@@ -164,8 +164,8 @@ class ServerQuery:
             return []
 
 
-def connect(host, port, password, nickname, log=print, wait_seconds=120):
-    """Дождаться сервера, войти как serveradmin и выбрать виртуальный сервер 1."""
+def connect(host, port, password, nickname, log=print, wait_seconds=120, *, login='serveradmin', sid=1):
+    """Дождаться сервера, войти и выбрать виртуальный сервер."""
     deadline = time.time() + wait_seconds
     while True:
         try:
@@ -176,10 +176,15 @@ def connect(host, port, password, nickname, log=print, wait_seconds=120):
                 raise ConnectionError(f'Не удалось подключиться к {host}:{port}: {error}') from None
             log('Жду запуска сервера TeamSpeak...')
             time.sleep(3)
-    query.command('login', client_login_name='serveradmin', client_login_password=password)
-    query.command('use', sid=1)
     try:
-        query.command('clientupdate', client_nickname=nickname)
-    except QueryError:
-        pass  # Ник занят — не страшно
-    return query
+        query.command('login', client_login_name=login, client_login_password=password)
+        query.command('use', sid=sid)
+        if nickname:
+            try:
+                query.command('clientupdate', client_nickname=nickname)
+            except QueryError:
+                pass
+        return query
+    except Exception:
+        query.close()
+        raise

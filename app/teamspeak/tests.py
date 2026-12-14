@@ -62,6 +62,22 @@ class BotApiTests(TestCase):
                 self.client.get(reverse('tsbot_api:state'), **bot_headers()).status_code, 403
             )
 
+    @override_settings(TS_MODE='off')
+    def test_disabled_rejects_requests_and_tasks(self):
+        self.assertIsNone(TsTask.enqueue('verify_link'))
+        response = self.client.get(reverse('tsbot_api:state'), **bot_headers())
+        self.assertEqual(response.status_code, 403)
+
+    def test_external_tasks_are_isolated(self):
+        TsTask.enqueue('delete_room', cid=123)
+        with override_settings(TS_MODE='external', TS_SERVER_KEY='other', TS_MANAGE=False):
+            self.assertIsNone(TsTask.enqueue('grant_guild'))
+            self.assertIsNone(TsTask.enqueue('install_license'))
+            verify = TsTask.enqueue('verify_link')
+            data = self.client.get(reverse('tsbot_api:state'), **bot_headers()).json()
+            self.assertEqual([t['id'] for t in data['tasks']], [verify.pk])
+        self.assertEqual(TsTask.objects.get(type='delete_room').status, 'pending')
+
     def test_state_hands_out_tasks_once(self):
         task = TsTask.enqueue('grant_guild', uid=UID_A)
 

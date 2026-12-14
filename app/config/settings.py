@@ -175,7 +175,11 @@ BACKUP_ENCRYPTION_PASSWORD = os.getenv('BACKUP_ENCRYPTION_PASSWORD', '')
 BACKUP_GPG_BINARY = os.getenv('BACKUP_GPG_BINARY', '')
 
 # Токен, которым бот TeamSpeak (tsbot/) входит в API сайта. Пусто — API бота отключено.
-TSBOT_API_TOKEN = os.getenv('TSBOT_API_TOKEN', '')
+TS_MODE = os.getenv('TS_MODE', 'builtin')
+TS_MANAGE = TS_MODE == 'builtin' or (TS_MODE == 'external' and os.getenv('TS_MANAGE') == '1')
+TS_SERVER_KEY = os.getenv('TS_SERVER_KEY', 'builtin')
+TS_VOICE_ADDRESS = os.getenv('TS_VOICE_ADDRESS', '')
+TSBOT_API_TOKEN = os.getenv('TSBOT_API_TOKEN', '') if TS_MODE != 'off' else ''
 
 # Ограничения на загрузку файлов.
 DATA_UPLOAD_MAX_MEMORY_SIZE = 60 * 1024 * 1024  # Общий размер запроса

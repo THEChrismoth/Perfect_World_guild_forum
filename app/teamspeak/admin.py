@@ -1,4 +1,5 @@
 from django import forms
+from django.conf import settings
 from django.contrib import admin, messages
 from django.shortcuts import redirect
 from django.urls import reverse
@@ -36,6 +37,8 @@ class TeamSpeakSettingsForm(forms.ModelForm):
 
     def clean_license_upload(self):
         upload = self.cleaned_data.get('license_upload')
+        if upload and settings.TS_MODE != 'builtin':
+            raise forms.ValidationError('Лицензия доступна только для встроенного сервера')
         if upload and upload.size > MAX_LICENSE_SIZE:
             raise forms.ValidationError(
                 'Слишком большой файл — лицензия TeamSpeak весит несколько килобайт'
@@ -190,6 +193,12 @@ class TsLinkAdmin(SuperuserOnlyMixin, admin.ModelAdmin):
 
 @admin.register(TsRoom)
 class TsRoomAdmin(SuperuserOnlyMixin, admin.ModelAdmin):
+    def get_queryset(self, request):
+        rooms = super().get_queryset(request)
+        if not settings.TS_MANAGE:
+            return rooms.none()
+        return rooms.filter(server_key=settings.TS_SERVER_KEY)
+
     list_display = ('name', 'owner', 'status', 'channel_id', 'created_at')
     list_filter = ('status',)
     search_fields = ('name', 'owner__username')

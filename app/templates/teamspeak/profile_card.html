@@ -21,7 +21,7 @@
             <li>В клиенте TeamSpeak откройте <strong>Инструменты → Идентификаторы</strong>.</li>
             <li>Выберите <strong>локальный</strong> идентификатор, с которым подключаетесь к серверу (не синхронизированный с myTeamSpeak), и скопируйте поле <strong>«Уникальный ID»</strong> — 28 символов, в конце знак «=».</li>
             <li>Подключитесь к серверу <strong>{{ ts_address }}</strong> с этим идентификатором, вставьте ID ниже и нажмите кнопку.</li>
-            <li>Откройте ссылку из личного сообщения бота — доступ к комнатам гильдии откроется.</li>
+            <li>Откройте ссылку из личного сообщения бота{% if ts_manage %} — доступ к комнатам гильдии откроется{% else %} для подтверждения TS3 ID{% endif %}.</li>
         </ol>
 
         <form method="post" action="{% url 'teamspeak:request_access' %}" class="ts-form">
@@ -29,12 +29,14 @@
             <input type="text" name="uid" value="{{ ts_uid }}" class="ui-input" placeholder="Уникальный ID, например AbCd…xyz=" maxlength="28" required
                    pattern="[A-Za-z0-9+/]{27}=" title="28 символов, в конце знак «=»">
             <button type="submit" class="ui-btn ui-btn-primary" {% if not ts_bot_online %}disabled{% endif %}>
-                {% ga_icon "headphones" %}{% if ts_link %}Отправить ссылку ещё раз{% else %}Получить доступ в TS3{% endif %}
+                {% ga_icon "headphones" %}{% if ts_link %}Отправить ссылку ещё раз{% elif not ts_manage %}Подтвердить TS3 ID{% else %}Получить доступ в TS3{% endif %}
             </button>
         </form>
         {% if not ts_bot_online %}
             <p class="ui-help">Бот TeamSpeak сейчас не на связи — попробуйте позже.</p>
         {% endif %}
+    {% elif not ts_manage %}
+        <div class="ts-note ts-note-success">{% ga_icon "check" %}<span>TS3 ID подтверждён для учёта явки.</span></div>
     {% else %}
         <div class="ts-note ts-note-success">{% ga_icon "check" %}<span>TS3 ID подтверждён. О выдаче доступа к комнатам гильдии бот сообщит в уведомлениях.</span></div>
 
@@ -57,7 +59,7 @@
                 {% endfor %}
             </ul>
         {% else %}
-            <p class="ui-help">Комнат пока нет. Комната появится в разделе «Гильдия → Комнаты членов гильдии», вы будете её администратором.</p>
+            <p class="ui-help">Комнат пока нет.{% if not ts_external %} Комната появится в разделе «Гильдия → Комнаты членов гильдии», вы будете её администратором.{% endif %}</p>
         {% endif %}
 
         {% if ts_can_create_room %}
