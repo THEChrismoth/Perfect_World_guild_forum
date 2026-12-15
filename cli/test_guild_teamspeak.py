@@ -7,6 +7,9 @@ from unittest.mock import Mock, call, patch
 from cli import guild
 
 
+external_ts = guild.external_ts
+
+
 class TeamSpeakTests(TestCase):
     def setUp(self):
         directory = TemporaryDirectory()
@@ -91,3 +94,34 @@ class TeamSpeakTests(TestCase):
         ), patch.object(guild.sys.stdin, 'isatty', return_value=True), patch('builtins.input', return_value='3'):
             guild.cmd_update(args)
             guild.switch_ts.assert_called_once_with('off', 'abc')
+
+    def test_server_selection(self):
+        server = dict(id=42, name='Guild', port=9990, online=2, limit=32)
+        with patch.object(guild, 'probe_ts') as probe, patch.object(guild, 'ask') as ask:
+            probe.return_value = {'servers': [server]}
+            self.assertEqual(guild.select_server({}), {'sid': 42})
+            ask.assert_not_called()
+            probe.return_value = {'servers': [dict(server, id=9), server]}
+            ask.return_value = '2'
+            self.assertEqual(guild.select_server({}), {'sid': 42})
+            probe.return_value = {'servers': []}
+            ask.return_value = '9990'
+            self.assertEqual(guild.select_server({}), {'voice_port': 9990})
+
+    def test_ssh_refusal_precedes_password(self):
+        with patch.object(guild.sys.stdin, 'isatty', return_value=True), patch.object(
+            guild, 'ask', side_effect=['ssh', 'example.org', '10022']
+        ), patch.object(guild, 'confirm', return_value=False), patch.object(
+            guild, 'probe_ts', return_value={'fingerprint': 'SHA256:test'}
+        ), patch.object(guild.getpass, 'getpass') as password:
+            with self.assertRaises(guild.GuildError):
+                external_ts()
+            password.assert_not_called()
+
+    def test_check_is_read_only(self):
+        args = guild.build_parser().parse_args(['ts-check'])
+        guild.compose.return_value = Mock(returncode=0, stdout='{"paths": {}}')
+        args.handler(args)
+        self.assertEqual(self.env.read_bytes(), self.original)
+        guild.build_site.assert_not_called()
+        self.assertEqual(guild.compose.call_args.args[0], 'exec')

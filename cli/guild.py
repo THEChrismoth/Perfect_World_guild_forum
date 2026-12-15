@@ -25,6 +25,7 @@ import sys
 import time
 import urllib.error
 import urllib.request
+from functools import lru_cache
 from pathlib import Path
 
 # Настоящий путь к скрипту, даже если guild запущен через ссылку из /usr/local/bin.
@@ -326,9 +327,14 @@ def choose_ts(args, current=None):
 
 def probe_ts(config):
     """Проверить подключение из Docker, передав пароль через stdin."""
+    if config.get('protocol') == 'ssh':
+        image = ssh_image()
+        options = []
+    else:
+        image = 'python:3.13-alpine'
+        options = ['-v', f'{ROOT / "tsbot"}:/app:ro', '-w', '/app']
     result = run(
-        'docker', 'run', '--rm', '-i', '-v', f'{ROOT / "tsbot"}:/app:ro',
-        '-w', '/app', 'python:3.13-alpine', 'python', '-B', '-m', 'tsbot.external',
+        'docker', 'run', '--rm', '-i', *options, image, 'python', '-B', '-m', 'tsbot.external',
         input=json.dumps(config), capture=True, check=False,
     )
     if result.returncode:
@@ -336,27 +342,91 @@ def probe_ts(config):
     return json.loads(result.stdout)
 
 
+@lru_cache(maxsize=1)
+def ssh_image():
+    """Собрать образ с OpenSSH один раз за сеанс настройки."""
+    info('Подготавливаю контейнер для проверки SSH')
+    return run('docker', 'build', '-q', '--target', 'external', './tsbot',
+               capture=True).stdout.strip().splitlines()[-1]
+
+
+def select_server(config):
+    """Выбрать доступный сервер по номеру или голосовому порту."""
+    servers = probe_ts(dict(config, action='list'))['servers']
+    if not servers:
+        warn('Список серверов недоступен или пуст. Используйте голосовой порт.')
+        return {'voice_port': int(ask('Голосовой порт TS3', default='9987', validate=validate_port))}
+    for index, server in enumerate(servers, 1):
+        print(f"  {index}. {server['name']} — порт {server['port']}, "
+              f"онлайн {server['online']}/{server['limit']}")
+    index = 1
+    if len(servers) > 1:
+        index = int(ask('Номер сервера', validate=lambda x: None
+                        if x in {str(i) for i in range(1, len(servers) + 1)}
+                        else 'Выберите номер из списка'))
+    selected = servers[index - 1]
+    info(f"Выбран сервер {selected['name']} (ID {selected['id']})")
+    return {'sid': selected['id']}
+
+
+def cmd_ts_check(args):
+    """Проверить текущий ServerQuery без изменения настроек и очереди задач."""
+    env = read_env()
+    mode = current_ts(env)
+    info(f'TeamSpeak: {TS_NAMES[mode]}')
+    if mode == 'off':
+        return
+    if mode == 'external':
+        filename = env.get('TS_CONFIG_FILE', '')
+        if not re.fullmatch(r'ts-[a-f0-9]{24}\.json', filename):
+            raise GuildError('Некорректный TS_CONFIG_FILE в .env')
+        config = json.loads((ROOT / 'secrets' / filename).read_text(encoding='utf-8'))
+        info(f"Протокол: {config.get('protocol', 'raw')}, порт {config['port']}")
+        data = probe_ts(config)
+        info(f"Каналы явки: {', '.join(config['channels'])}")
+        if config.get('sgid'):
+            info(f"Группа: {data['groups'][config['sgid']]}")
+    else:
+        result = compose('exec', '-T', 'tsbot', 'python', '-m', 'tsbot.external',
+                         '--builtin', capture=True, check=False)
+        if result.returncode:
+            raise GuildError(result.stderr.strip() or 'Не удалось проверить встроенный сервер')
+        data = json.loads(result.stdout)
+    info(f"ServerQuery доступен. Каналов: {len(data['paths'])}")
+    for name, value in data.get('rights', {}).items():
+        print(f'  {name} = {value}')
+
+
 def external_ts():
     """Запросить параметры и проверить выбранные объекты на внешнем сервере."""
     if not sys.stdin.isatty():
         raise GuildError('Для настройки внешнего TS3 нужен терминал')
-    warn('ServerQuery raw передаёт пароль открытым текстом. Используйте закрытую сеть или VPN.')
-    host = ask('Хост ServerQuery', validate=lambda x: None if x else 'Укажите хост')
-    config = {
-        'host': host,
-        'port': int(ask('Порт ServerQuery', default='10011', validate=validate_port)),
-        'login': ask('Логин ServerQuery', validate=lambda x: None if x else 'Укажите логин'),
-        'password': getpass.getpass('Пароль ServerQuery: '),
-        'sid': int(ask('ID виртуального сервера', default='1', validate=validate_port)),
-        'manage': ask('1 — явка, 2 — также выдача группы и личные комнаты', default='1',
-                      validate=lambda x: None if x in ('1', '2') else 'Выберите 1 или 2') == '2',
-    }
+    protocol = ask('Протокол ServerQuery (ssh/raw)', default='ssh',
+                   validate=lambda x: None if x in ('ssh', 'raw') else 'Введите ssh или raw')
+    if protocol == 'raw':
+        warn('ServerQuery raw передаёт пароль открытым текстом. Используйте закрытую сеть или VPN.')
+    host = ask('Хост ServerQuery', validate=lambda x: None
+               if re.fullmatch(r'[\w:][\w.:-]*', x) else 'Укажите имя хоста или IP без порта')
+    default = '10022' if protocol == 'ssh' else '10011'
+    port = int(ask('Порт ServerQuery', default=default, validate=validate_port))
+    config = {'host': host, 'port': port, 'protocol': protocol}
+    if protocol == 'ssh':
+        key = probe_ts(dict(config, action='key'))
+        info(f"Отпечаток SSH: {key['fingerprint']}")
+        if not confirm('Отпечаток совпадает с полученным от администратора TS3?', False):
+            raise GuildError('Ключ SSH не подтверждён')
+        config['ssh_key'] = key['key']
+    config['login'] = ask('Логин ServerQuery', validate=lambda x: None if x else 'Укажите логин')
+    config['password'] = getpass.getpass('Пароль ServerQuery: ')
     if not config['password']:
         raise GuildError('Нужен пароль ServerQuery')
+    config.update(select_server(config))
+    config['manage'] = confirm('Разрешить выдачу и отзыв группы?', False)
+    config['rooms'] = confirm('Разрешить создание и удаление личных комнат?', False)
     data = probe_ts(config)
     config['server_uid'] = data['server_uid']
     paths = data['paths']
-    if not paths or (config['manage'] and not data['groups']):
+    if not paths or (config['manage'] or config['rooms']) and not data['groups']:
         raise GuildError('Нет доступных каналов или групп')
     for cid, path in paths.items():
         print(f"  {cid} — {' / '.join(path)}")
@@ -364,13 +434,15 @@ def external_ts():
                    validate=lambda x: None if all(i.strip() in paths for i in x.split(','))
                    else 'Выберите ID из списка')
     config['channels'] = [i.strip() for i in selected.split(',')]
-    if config['manage']:
+    if config['rooms']:
         config['parent'] = ask('ID раздела личных комнат',
                                validate=lambda x: None if x in paths else 'Нет такого канала')
+    if config['manage'] or config['rooms']:
         warn('Выбирайте только группу участников без административных прав.')
         for sgid, name in data['groups'].items():
             print(f'  {sgid} — {name}')
-        config['sgid'] = ask('ID группы для выдачи участникам',
+        question = 'ID группы для выдачи участникам' if config['manage'] else 'ID группы для прав входа в комнаты'
+        config['sgid'] = ask(question,
                              validate=lambda x: None if x in data['groups'] else 'Нет такой группы')
     probe_ts(config)
     return config
@@ -392,6 +464,7 @@ def ts_values(mode, env):
     values = {
         'COMPOSE_PROFILES': ','.join(profiles), 'TS_MODE': mode,
         'TS_MANAGE': '1' if mode == 'builtin' else '0', 'TS_SERVER_KEY': mode,
+        'TS_ROOMS': '1' if mode == 'builtin' else '0',
         'TS_CONFIG_FILE': '', 'TS_VOICE_ADDRESS': '',
         'TSBOT_API_TOKEN': secrets.token_hex(32) if mode != 'off' else '',
     }
@@ -407,6 +480,7 @@ def ts_values(mode, env):
         )
         values['TS_SERVER_KEY'] = hashlib.sha256(config['server_uid'].encode()).hexdigest()
         values['TS_MANAGE'] = str(int(config['manage']))
+        values['TS_ROOMS'] = str(int(config.get('rooms', config['manage'])))
         filename = f'ts-{secrets.token_hex(12)}.json'
         directory = ROOT / 'secrets'
         directory.mkdir(mode=0o700, exist_ok=True)
@@ -1318,6 +1392,7 @@ def build_parser():
     restore.add_argument('--no-media', action='store_true', help='восстановить только базу')
     add('admin', cmd_admin, 'добавить администратора сайта')
 
+    add('ts-check', cmd_ts_check, 'проверить подключение и права ServerQuery')
     add('ts-key', cmd_ts_key, 'ключ администратора TeamSpeak')
 
     add('manage', cmd_manage, 'любая команда Django: guild manage check_auctions').add_argument(
