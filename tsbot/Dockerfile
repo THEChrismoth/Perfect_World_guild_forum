@@ -1,5 +1,5 @@
 # Бот TeamSpeak — отдельный сервис, только стандартная библиотека Python.
-FROM python:3.13-alpine
+FROM python:3.13-alpine AS base
 
 ENV PYTHONUNBUFFERED=1 \
     PYTHONDONTWRITEBYTECODE=1
@@ -11,3 +11,8 @@ COPY tsbot/ tsbot/
 COPY channels.json channels.json
 
 CMD ["python", "-m", "tsbot", "run"]
+
+FROM base AS external
+RUN apk add --no-cache openssh-client-default openssh-client-common
+
+FROM base AS builtin

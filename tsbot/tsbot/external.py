@@ -1,10 +1,13 @@
 """Проверка внешнего сервера без изменения групп и каналов."""
 
 import json
+import os
+import subprocess
 import sys
 from contextlib import closing
 
 from .query import QueryError, connect
+from .ssh import SSHQuery, scan_key
 from .tree import channel_paths
 
 
@@ -23,8 +26,10 @@ def inspect_server(query, config):
         raise ValueError('Канал явки не найден')
     message = query.command('permget', permsid='i_client_private_textmessage_power')
     if not message or int(message[0]['permvalue']) <= 0:
-        raise ValueError('Нет права отправки сообщений для подтверждения TS3 ID')
-    if not config['manage']:
+        raise ValueError('Для подтверждения TS3 ID требуется i_client_private_textmessage_power выше 0')
+    result['rights'] = {'i_client_private_textmessage_power': int(message[0]['permvalue'])}
+    rooms = config.get('rooms', config['manage'])
+    if not config['manage'] and not rooms:
         return result
 
     default = info['virtualserver_default_server_group']
@@ -35,7 +40,7 @@ def inspect_server(query, config):
     result['groups'] = groups
     if 'sgid' not in config:
         return result
-    if config['sgid'] not in groups or config['parent'] not in channels:
+    if config['sgid'] not in groups or (rooms and config.get('parent') not in channels):
         raise ValueError('Недоступна группа или раздел личных комнат')
 
     def permissions(sgid):
@@ -43,24 +48,33 @@ def inspect_server(query, config):
         return {p['permsid']: int(p['permvalue']) for p in rows}
 
     group = permissions(config['sgid'])
-    power = group.get('i_channel_join_power', 0)
-    if power <= permissions(default).get('i_channel_join_power', 0):
-        raise ValueError('Сила входа группы должна быть выше гостевой')
-    result['guild_power'] = power
-    required = {
-        'b_channel_create_permanent': 1,
-        'b_channel_create_child': 1,
-        'b_channel_delete_permanent': 1,
-        'i_channel_modify_power': 1,
-        'i_permission_modify_power': 1,
-        'i_group_member_add_power': max(1, group.get('i_group_needed_member_add_power', 0)),
-        'i_group_member_remove_power': max(1, group.get('i_group_needed_member_remove_power', 0)),
-    }
-    query.command('channelinfo', cid=config['parent'])
-    query.command('channelgrouplist')
+    required = {}
+    if rooms:
+        power = group.get('i_channel_join_power', 0)
+        if power <= permissions(default).get('i_channel_join_power', 0):
+            raise ValueError('Сила входа группы должна быть выше гостевой')
+        result['guild_power'] = power
+        required.update({
+            'b_channel_create_permanent': 1,
+            'b_channel_create_child': 1,
+            'b_channel_delete_permanent': 1,
+            'i_channel_modify_power': 1,
+            'i_permission_modify_power': 1,
+        })
+        query.command('channelinfo', cid=config['parent'])
+        query.command('channelgrouplist')
+    if config['manage']:
+        for action in ('add', 'remove'):
+            required[f'i_group_member_{action}_power'] = max(
+                1, group.get(f'i_group_needed_member_{action}_power', 0)
+            )
     rights = query.command('permget', items=[{'permsid': name} for name in required])
     actual = {r['permsid']: int(r['permvalue']) for r in rights}
-    missing = [name for name, minimum in required.items() if actual.get(name, 0) < minimum]
+    result['rights'].update(actual)
+    missing = [
+        f"{name} (есть {actual.get(name, 0)}, нужно {minimum})"
+        for name, minimum in required.items() if actual.get(name, 0) < minimum
+    ]
     if missing:
         raise ValueError('Недостаточно прав: ' + ', '.join(missing))
     return result
@@ -68,8 +82,40 @@ def inspect_server(query, config):
 
 def login(config):
     """Открыть сессию выбранного виртуального сервера."""
-    return connect(config['host'], config['port'], config['password'], None,
-                   login=config['login'], sid=config['sid'], wait_seconds=0)
+    if config.get('protocol', 'raw') == 'ssh':
+        query = SSHQuery(config)
+    else:
+        query = connect(config['host'], config['port'], config['password'], None,
+                        login=config['login'], sid=None, wait_seconds=0)
+    try:
+        if 'sid' in config:
+            query.command('use', sid=config['sid'])
+        elif 'voice_port' in config:
+            query.command('use', port=config['voice_port'])
+        return query
+    except Exception:
+        query.close()
+        raise
+
+
+def list_servers(query):
+    """Получить запущенные серверы или предложить выбор по голосовому порту."""
+    try:
+        rows = query.list('serverlist')
+    except QueryError as error:
+        if error.error_id != 2568:
+            raise
+        return []
+    return [
+        {
+            'id': int(row['virtualserver_id']),
+            'name': row.get('virtualserver_name', ''),
+            'port': int(row['virtualserver_port']),
+            'online': row.get('virtualserver_clientsonline', '?'),
+            'limit': row.get('virtualserver_maxclients', '?'),
+        }
+        for row in rows if row.get('virtualserver_status', 'online') == 'online'
+    ]
 
 
 def open_external(config):
@@ -85,10 +131,23 @@ def open_external(config):
         raise
 
 
+def probe(data):
+    if data.get('action') == 'key':
+        return scan_key(data['host'], data['port'])
+    with closing(login(data)) as connection:
+        if data.get('action') == 'list':
+            return {'servers': list_servers(connection)}
+        return inspect_server(connection, data)
+
+
 if __name__ == '__main__':
-    data = json.load(sys.stdin)
     try:
-        with closing(login(data)) as connection:
-            print(json.dumps(inspect_server(connection, data)))
-    except (OSError, QueryError, ValueError, KeyError, IndexError) as error:
+        if '--builtin' in sys.argv:
+            data = dict(host=os.getenv('TS3_HOST', 'teamspeak'), port=10011, sid=1,
+                        login='serveradmin', password=os.environ['TS3_SERVERADMIN_PASSWORD'],
+                        manage=False)
+        else:
+            data = json.load(sys.stdin)
+        print(json.dumps(probe(data)))
+    except (OSError, QueryError, ValueError, KeyError, IndexError, subprocess.TimeoutExpired) as error:
         raise SystemExit(f'Проверка ServerQuery не пройдена: {error}')

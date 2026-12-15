@@ -121,7 +121,9 @@ services:
       - web
 
   tsbot-external:
-    build: ./tsbot
+    build:
+      context: ./tsbot
+      target: external
     profiles: ["ts-external"]
     restart: unless-stopped
     environment:

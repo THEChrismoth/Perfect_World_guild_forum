@@ -1,8 +1,10 @@
 from unittest import TestCase
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 from tsbot.bot import Bot
-from tsbot.external import inspect_server
+from tsbot.external import inspect_server, list_servers, login
+from tsbot.query import QueryError
+from tsbot.ssh import SSHQuery, scan_key
 
 
 class ExternalTests(TestCase):
@@ -57,3 +59,44 @@ class ExternalTests(TestCase):
         bot = Bot(None, None, self.config, guild=self.config)
         self.assertIn('create_room', bot.handlers)
         self.assertNotIn('install_license', bot.handlers)
+
+    def test_optional_operations(self):
+        for manage, rooms in [(True, False), (False, True)]:
+            cfg = dict(self.config, manage=manage, rooms=rooms)
+            handlers = Bot(None, None, cfg, guild=cfg).handlers
+            self.assertEqual('create_room' in handlers, rooms)
+            self.assertEqual('delete_room' in handlers, rooms)
+            self.assertEqual('grant_guild' in handlers, manage)
+            self.assertEqual('revoke_guild' in handlers, manage)
+
+    def test_server_list_denied(self):
+        self.query.list.side_effect = QueryError(2568, 'denied')
+        self.assertEqual(list_servers(self.query), [])
+        self.query.list.side_effect = QueryError(524, 'flood')
+        with self.assertRaises(QueryError):
+            list_servers(self.query)
+
+    def test_server_list_filters_offline(self):
+        self.query.list.return_value = [
+            {'virtualserver_status': 'offline'},
+            {'virtualserver_status': 'online', 'virtualserver_id': '17', 'virtualserver_port': '9988'},
+        ]
+        self.assertEqual(list_servers(self.query)[0]['id'], 17)
+
+    def test_selection_by_port(self):
+        self.responses['use'] = []
+        with patch('tsbot.external.SSHQuery', return_value=self.query):
+            login(dict(protocol='ssh', voice_port=9988))
+        self.query.command.assert_called_once_with('use', port=9988)
+
+    def test_ssh_pin_and_password(self):
+        with patch('tsbot.ssh.subprocess.run', return_value=Mock(stdout='host ssh-ed25519 YWJj')):
+            key = scan_key('example.org', 10022)
+        self.assertEqual(key['fingerprint'], 'SHA256:ungWv48Bz+pBQUDeXa4iI7ADYaOWF3qctBD/YfIAFa0')
+        with patch('tsbot.ssh.subprocess.Popen') as popen, patch.object(SSHQuery, 'command'):
+            query = SSHQuery(dict(host='example.org', port=10022, ssh_key=key['key'],
+                                  login='bot', password='test-password'))
+            query.close()
+        command = popen.call_args.args[0]
+        self.assertIn('StrictHostKeyChecking=yes', command)
+        self.assertNotIn('test-password', command)

@@ -48,7 +48,11 @@ class Bot:
         if 'server_uid' in config:
             self.handlers.pop('install_license')
             if not config['manage']:
-                self.handlers = {'verify_link': self.verify_link}
+                self.handlers.pop('grant_guild')
+                self.handlers.pop('revoke_guild')
+            if not config.get('rooms', config['manage']):
+                self.handlers.pop('create_room')
+                self.handlers.pop('delete_room')
 
     # ----- служебное -----
 
@@ -316,6 +320,8 @@ class Bot:
                     api_error = str(error)
             except (ConnectionError, OSError, QueryError) as error:
                 self.log(f'Потеряно соединение с TeamSpeak ({error}) — переподключаюсь')
+                if self.query is not None:
+                    self.query.close()
                 self.query = None
                 time.sleep(5)
             time.sleep(POLL_INTERVAL)
