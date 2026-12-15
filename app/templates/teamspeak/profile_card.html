@@ -35,11 +35,14 @@
         {% if not ts_bot_online %}
             <p class="ui-help">Бот TeamSpeak сейчас не на связи — попробуйте позже.</p>
         {% endif %}
-    {% elif not ts_manage %}
-        <div class="ts-note ts-note-success">{% ga_icon "check" %}<span>TS3 ID подтверждён для учёта явки.</span></div>
     {% else %}
+        {% if not ts_manage %}
+        <div class="ts-note ts-note-success">{% ga_icon "check" %}<span>TS3 ID подтверждён для учёта явки.</span></div>
+        {% else %}
         <div class="ts-note ts-note-success">{% ga_icon "check" %}<span>TS3 ID подтверждён. О выдаче доступа к комнатам гильдии бот сообщит в уведомлениях.</span></div>
 
+        {% endif %}
+        {% if ts_allow_rooms %}
         <h3 class="ts-subtitle">Мои комнаты</h3>
         {% if ts_rooms %}
             <ul class="ts-rooms">
@@ -70,6 +73,7 @@
             </form>
         {% elif ts_rooms %}
             <p class="ui-help">Можно создать не больше {{ ts_room_limit }} комнат.</p>
+        {% endif %}
         {% endif %}
     {% endif %}
 </section>

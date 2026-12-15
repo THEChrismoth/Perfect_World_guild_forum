@@ -172,11 +172,13 @@ class TsTask(models.Model):
     def allowed_types(cls):
         if settings.TS_MODE == 'off':
             return set()
-        if not settings.TS_MANAGE:
-            return {'verify_link'}
-        types = {name for name, _ in cls.TYPE_CHOICES}
-        if settings.TS_MODE != 'builtin':
-            types.discard('install_license')
+        if settings.TS_MODE == 'builtin':
+            return {name for name, _ in cls.TYPE_CHOICES}
+        types = {'verify_link'}
+        if settings.TS_MANAGE:
+            types.update({'grant_guild', 'revoke_guild'})
+        if settings.TS_ROOMS:
+            types.update({'create_room', 'delete_room'})
         return types
 
 

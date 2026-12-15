@@ -195,7 +195,7 @@ class TsLinkAdmin(SuperuserOnlyMixin, admin.ModelAdmin):
 class TsRoomAdmin(SuperuserOnlyMixin, admin.ModelAdmin):
     def get_queryset(self, request):
         rooms = super().get_queryset(request)
-        if not settings.TS_MANAGE:
+        if not settings.TS_ROOMS:
             return rooms.none()
         return rooms.filter(server_key=settings.TS_SERVER_KEY)
 

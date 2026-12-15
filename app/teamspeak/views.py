@@ -22,6 +22,7 @@ def card_context(request, profile_user):
     rooms = list(TsRoom.objects.filter(owner=profile_user, server_key=settings.TS_SERVER_KEY))
     active_rooms = [room for room in rooms if room.status in ('creating', 'active', 'deleting')]
     return {
+        'ts_allow_rooms': settings.TS_ROOMS,
         'ts_manage': settings.TS_MANAGE,
         'ts_external': settings.TS_MODE == 'external',
         'ts_enabled': settings.TS_MODE != 'off' and ts_settings.bot_last_seen is not None,
@@ -34,7 +35,7 @@ def card_context(request, profile_user):
         if last_verify and last_verify.status == 'failed' and link and not link.verified
         else '',
         'ts_rooms': rooms,
-        'ts_can_create_room': settings.TS_MANAGE and bool(link and link.verified)
+        'ts_can_create_room': settings.TS_ROOMS and bool(link and link.verified)
         and len(active_rooms) < ts_settings.rooms_per_member,
         'ts_room_limit': ts_settings.rooms_per_member,
     }
@@ -107,7 +108,7 @@ def confirm(request, token):
 @login_required
 @require_POST
 def room_create(request):
-    if not settings.TS_MANAGE:
+    if not settings.TS_ROOMS:
         raise Http404
     context = card_context(request, request.user)
     name = ' '.join((request.POST.get('name') or '').split())[:ROOM_NAME_MAX]
@@ -137,7 +138,7 @@ def room_create(request):
 @login_required
 @require_POST
 def room_delete(request, room_id):
-    if not settings.TS_MANAGE:
+    if not settings.TS_ROOMS:
         raise Http404
     room = get_object_or_404(
         TsRoom, pk=room_id, owner=request.user, server_key=settings.TS_SERVER_KEY

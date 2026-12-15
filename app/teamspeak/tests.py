@@ -70,13 +70,22 @@ class BotApiTests(TestCase):
 
     def test_external_tasks_are_isolated(self):
         TsTask.enqueue('delete_room', cid=123)
-        with override_settings(TS_MODE='external', TS_SERVER_KEY='other', TS_MANAGE=False):
+        with override_settings(TS_MODE='external', TS_SERVER_KEY='other', TS_MANAGE=False, TS_ROOMS=False):
             self.assertIsNone(TsTask.enqueue('grant_guild'))
             self.assertIsNone(TsTask.enqueue('install_license'))
             verify = TsTask.enqueue('verify_link')
             data = self.client.get(reverse('tsbot_api:state'), **bot_headers()).json()
             self.assertEqual([t['id'] for t in data['tasks']], [verify.pk])
         self.assertEqual(TsTask.objects.get(type='delete_room').status, 'pending')
+
+    @override_settings(TS_MODE='external', TS_SERVER_KEY='other')
+    def test_independent_external_capabilities(self):
+        with override_settings(TS_MANAGE=True, TS_ROOMS=False):
+            self.assertEqual(TsTask.allowed_types(), {'verify_link', 'grant_guild', 'revoke_guild'})
+            self.assertIsNone(TsTask.enqueue('create_room'))
+        with override_settings(TS_MANAGE=False, TS_ROOMS=True):
+            self.assertEqual(TsTask.allowed_types(), {'verify_link', 'create_room', 'delete_room'})
+            self.assertIsNone(TsTask.enqueue('grant_guild'))
 
     def test_state_hands_out_tasks_once(self):
         task = TsTask.enqueue('grant_guild', uid=UID_A)
