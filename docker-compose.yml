@@ -143,6 +143,9 @@ services:
   # Веб-сервер: HTTPS-сертификаты, статика и загруженные файлы, остальное — в web.
   caddy:
     image: caddy:2-alpine
+    # Изменение метки заставляет Compose применить новый Caddyfile при обновлении.
+    labels:
+      org.klaner.forum-uploads: django
     restart: unless-stopped
     environment:
       DOMAIN: ${DOMAIN}

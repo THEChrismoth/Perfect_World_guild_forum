@@ -1,5 +1,9 @@
+from pathlib import Path
+
+from django.conf import settings
+from django.http import FileResponse, Http404
 from django.shortcuts import render, get_object_or_404, redirect
-from django.contrib.auth.decorators import login_required
+from django.contrib.auth.decorators import login_not_required, login_required
 from django.contrib import messages
 from django.core.exceptions import PermissionDenied
 from django.db import transaction
@@ -325,3 +329,15 @@ def post_delete(request, post_id):
         return redirect('topic_detail', slug=topic_slug)
 
     return redirect('topic_detail', slug=post.topic.slug)
+
+
+@login_not_required
+def forum_upload(request, path):
+    """Выдать файл из каталога вложений открытого форума."""
+    root = (Path(settings.MEDIA_ROOT) / 'forum/posts').resolve()
+    file = (root / path).resolve()
+    if not file.is_relative_to(root) or not file.is_file():
+        raise Http404
+    response = FileResponse(file.open('rb'))
+    response['Cache-Control'] = 'no-store'
+    return response

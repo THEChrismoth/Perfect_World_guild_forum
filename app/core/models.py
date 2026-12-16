@@ -180,3 +180,22 @@ class SiteSettings(models.Model):
         """Проверить, сохранён ли секрет, который не удаётся расшифровать."""
         value = getattr(self, field)
         return bool(value) and decrypt_secret(value) is None
+
+
+class ModuleSettings(models.Model):
+    """Доступность разделов для всей гильдии."""
+
+    forum = models.BooleanField('Форум', default=True)
+    arena = models.BooleanField('Арена Авроры', default=True)
+    skirmishes = models.BooleanField('Замесы', default=True)
+
+    class Meta:
+        verbose_name = 'Модули'
+        verbose_name_plural = 'Модули'
+
+    def __str__(self):
+        return 'Модули'
+
+    @classmethod
+    def load(cls):
+        return cls.objects.filter(pk=1).first() or cls(pk=1)

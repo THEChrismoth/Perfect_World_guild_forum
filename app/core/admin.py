@@ -9,7 +9,8 @@ from django.urls import path, reverse
 from django.utils.html import format_html
 
 from .mail import send_site_mail
-from .models import SiteSettings
+from .models import ModuleSettings, SiteSettings
+from .modules import modules_for
 
 SECRET_FIELDS = {
     'email_host_password': 'clear_email_password',
@@ -162,7 +163,12 @@ class SiteSettingsAdmin(admin.ModelAdmin):
         ),
     )
 
-    # Здесь хранятся пароль почты и ключи — только для суперпользователей.
+    def get_fieldsets(self, request, obj=None):
+        return [
+            section for section in self.fieldsets
+            if section[0] != 'Замесы' or modules_for(request).skirmishes
+        ]
+
     def has_module_permission(self, request):
         return request.user.is_superuser
 
@@ -249,3 +255,35 @@ class SiteSettingsAdmin(admin.ModelAdmin):
                     f'Тестовое письмо отправлено на {request.user.email}. Проверьте почту и папку «Спам»',
                 )
         return redirect(url)
+
+
+@admin.register(ModuleSettings)
+class ModuleSettingsAdmin(admin.ModelAdmin):
+    fieldsets = (
+        ('Разделы сайта', {
+            'description': 'Снимите флажок, чтобы скрыть раздел и закрыть доступ по ссылкам. '
+                           'После повторного включения все данные снова будут доступны.',
+            'fields': ('forum', 'arena', 'skirmishes'),
+        }),
+    )
+
+    def has_module_permission(self, request):
+        return request.user.is_superuser
+
+    def has_change_permission(self, request, obj=None):
+        return request.user.is_superuser
+
+    def has_view_permission(self, request, obj=None):
+        return request.user.is_superuser
+
+    def has_add_permission(self, request):
+        return False
+
+    def has_delete_permission(self, request, obj=None):
+        return False
+
+    def changelist_view(self, request, extra_context=None):
+        if not self.has_change_permission(request):
+            raise Http404
+        ModuleSettings.objects.get_or_create(pk=1)
+        return redirect('admin:core_modulesettings_change', 1)
