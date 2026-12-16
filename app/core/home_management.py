@@ -22,7 +22,7 @@ def management_data(user, modules):
             'admin:events_eventnotification_add',
         ),
     ]:
-        if user.has_perm(permission):
+        if getattr(modules, permission.split('.')[0]) and user.has_perm(permission):
             actions.append({'label': label, 'icon': icon, 'url': reverse(route)})
     if modules.forum and any(user.has_perm(f'forum.{action}_subcategory') for action in ('view', 'change')):
         actions.append(

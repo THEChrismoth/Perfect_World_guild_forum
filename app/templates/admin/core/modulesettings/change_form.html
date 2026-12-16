@@ -1,0 +1,50 @@
+{% extends "admin/change_form.html" %}
+{% load static ga_admin %}
+{% block extrastyle %}
+    {{ block.super }}
+    <link rel="stylesheet" href="{% static 'admin/css/modules.css' %}">
+{% endblock %}
+{% block extrahead %}
+    {{ block.super }}
+    <script defer src="{% static 'admin/js/modules.js' %}"></script>
+{% endblock %}
+ {% block breadcrumbs %}
+<div class="breadcrumbs"><a href="{% url 'admin:index' %}">Дашборд</a> &rsaquo; Сайт &rsaquo; Модули</div>
+{% endblock %}
+{% block content_title %}
+<div class="gm-heading">
+    <h1>Модули</h1>
+    <a href="{% url 'admin:core_modulesettings_history' original.pk %}">{% ga_icon "clock" %}История изменений</a>
+</div>
+{% endblock %}
+{% block object-tools %}{% endblock %}
+{% block field_sets %}
+<section class="gm-panel" aria-label="Доступность разделов">
+    <div class="gm-intro">
+        <p>Выберите разделы для всей гильдии. При отключении данные сохраняются.</p>
+        <output class="gm-count" aria-live="polite">Включено <strong>{{ enabled_count }} из {{ module_cards|length }}</strong></output>
+    </div>
+    <div class="gm-grid">
+        {% for field, icon, description in module_cards %}
+        <label class="gm-card" for="{{ field.id_for_label }}">
+            <span class="gm-icon">{% ga_icon icon %}</span>
+            <strong class="gm-name">{{ field.label }}</strong>
+            <span class="gm-control">{{ field }}<span class="gm-track"></span></span>
+            <span class="gm-description">{{ description }}</span>
+            {{ field.errors }}
+        </label>
+        {% endfor %}
+    </div>
+    <div class="gm-notes" aria-live="polite">
+        <p class="gm-auction">Без аукциона торги приостанавливаются. Очки по ставкам останутся замороженными. После включения просроченные лоты завершатся автоматически.</p>
+        <p class="gm-events">Без ивентов бот не учитывает явку и не начисляет очки за них. После включения бот сможет подвести итоги прошедших ивентов по сохранённым отметкам.</p>
+        <p class="gm-skirmishes">Открытый сбор сохранится. Пока раздел отключён, бот не учитывает минуты замеса.</p>
+    </div>
+    <div class="gm-actions">
+        <span class="gm-status" role="status">Изменения вступят в силу после сохранения.</span>
+        <button type="reset" class="gm-reset" hidden>Отменить</button>
+        <input class="default" type="submit" name="_continue" value="Сохранить">
+    </div>
+</section>
+{% endblock %}
+{% block submit_buttons_bottom %}{% endblock %}

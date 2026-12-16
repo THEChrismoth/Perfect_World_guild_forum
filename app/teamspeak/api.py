@@ -86,8 +86,10 @@ def state(request):
             status='running', started_at=now
         )
 
-    attendance.finalize_due(now)
-    sessions = attendance.active_sessions(now)
+    sessions = []
+    if modules_for(request).events:
+        attendance.finalize_due(now)
+        sessions = attendance.active_sessions(now)
     skirmish_id = (
         Skirmish.objects.filter(ended_at__isnull=True).values_list('pk', flat=True).first()
     ) if modules_for(request).skirmishes else None
@@ -149,11 +151,12 @@ def presence(request):
     if session_id is not None and (type(session_id) is not int or session_id < 1):
         return JsonResponse({'error': 'Некорректный номер замеса'}, status=400)
     now = timezone.now()
-    marks = attendance.record_presence(data['clients'], now)
+    marks = attendance.record_presence(data['clients'], now) if modules_for(request).events else 0
     skirmish_marks = (
         record_skirmish_presence(clients, session_id, now) if modules_for(request).skirmishes else 0
     )
-    attendance.finalize_due(now)
+    if modules_for(request).events:
+        attendance.finalize_due(now)
     return JsonResponse({'ok': True, 'marks': marks, 'skirmish_marks': skirmish_marks})
 
 

@@ -77,3 +77,36 @@ class ModuleTests(TestCase):
             modules.forum = True
             modules.save()
             self.assertEqual(b''.join(self.client.get(url).streaming_content), b'image')
+
+    def test_new_modules_and_actions(self):
+        self.client.get(reverse('admin:core_modulesettings_changelist'))
+        self.assertContains(self.client.get(self.change), 'class="gm-card"', count=6)
+        self.client.post(self.change, {'skirmishes': 'on', 'forum': 'on', 'arena': 'on'})
+        home = self.client.get('/')
+        for label in ['Кос-лист', 'Предстоящие ивенты', 'Аукцион', 'Создать лот', 'Пригласить на ивент']:
+            self.assertNotContains(home, label)
+        self.assertContains(home, 'Замесы')
+        for path in ['/auction/', '/koslist/', '/events/', '/admin/events/', '/admin/koslist/',
+                     '/admin/auction/', '/auction/my-bids/', '/events/my-votes/']:
+            self.assertEqual(self.client.get(path).status_code, 404, path)
+        self.assertEqual(self.client.post('/events/vote/1/send/').status_code, 404)
+        self.assertIsNone(send_notification(self.admin, 'Ставка', 'Торги', 'auction'))
+        self.assertIsNone(send_notification(self.admin, 'Сбор', 'Приглашение', link='/events/vote/4/'))
+        self.client.post(self.change, {'events': 'on', 'koslist': 'on', 'auction': 'on'})
+        self.assertContains(self.client.get('/'), 'Кос-лист')
+        self.assertEqual(self.client.get('/auction/').status_code, 200)
+        self.assertEqual(self.client.get('/events/').status_code, 200)
+
+    @override_settings(TSBOT_API_TOKEN='example')
+    def test_disabled_events_do_not_process_attendance(self):
+        ModuleSettings.objects.create(pk=1, events=False)
+        headers = {'HTTP_AUTHORIZATION': 'Bearer example'}
+        with patch('teamspeak.api.attendance.finalize_due') as finalize, patch(
+            'teamspeak.api.attendance.record_presence'
+        ) as record:
+            self.assertEqual(self.client.get(reverse('tsbot_api:state'), **headers).status_code, 200)
+            response = self.client.post(reverse('tsbot_api:presence'), {'clients': []},
+                                        content_type='application/json', **headers)
+            self.assertEqual(response.status_code, 200)
+            finalize.assert_not_called()
+            record.assert_not_called()

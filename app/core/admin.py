@@ -259,13 +259,26 @@ class SiteSettingsAdmin(admin.ModelAdmin):
 
 @admin.register(ModuleSettings)
 class ModuleSettingsAdmin(admin.ModelAdmin):
-    fieldsets = (
-        ('Разделы сайта', {
-            'description': 'Снимите флажок, чтобы скрыть раздел и закрыть доступ по ссылкам. '
-                           'После повторного включения все данные снова будут доступны.',
-            'fields': ('forum', 'arena', 'skirmishes'),
-        }),
-    )
+    change_form_template = 'admin/core/modulesettings/change_form.html'
+    fields = ('events', 'skirmishes', 'arena', 'auction', 'koslist', 'forum')
+    cards = {
+        'events': ('calendar', 'Расписание, составы отрядов, приглашения и учёт явки.'),
+        'skirmishes': ('zap', 'Внезапные сборы по коду и отметки присутствия в TeamSpeak.'),
+        'arena': ('users', 'Поиск напарников по классу и характеристикам персонажа.'),
+        'auction': ('gavel', 'Торги за предметы гильдии и ставки очками активности.'),
+        'koslist': ('skull', 'Списки враждебных гильдий и игроков с профилями персонажей.'),
+        'forum': ('message', 'Темы, ответы, вложения и обсуждения ивентов.'),
+    }
+
+    def render_change_form(self, request, context, *args, **kwargs):
+        form = context['adminform'].form
+        context['module_cards'] = [
+            (form[name], icon, description) for name, (icon, description) in self.cards.items()
+        ]
+        context['enabled_count'] = sum(bool(form[name].value()) for name in self.cards)
+        context['title'] = 'Модули'
+        context['subtitle'] = None
+        return super().render_change_form(request, context, *args, **kwargs)
 
     def has_module_permission(self, request):
         return request.user.is_superuser

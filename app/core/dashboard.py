@@ -162,7 +162,7 @@ def build_dashboard(request):
             )
 
     # ----- Аукцион -----
-    if can('auction.view_auctionlot'):
+    if modules_for(request).auction and can('auction.view_auctionlot'):
         from auction.models import AuctionLot
 
         active = AuctionLot.objects.filter(status='active')
@@ -188,7 +188,7 @@ def build_dashboard(request):
                 )
             )
 
-    if can('auction.view_auctionbid'):
+    if modules_for(request).auction and can('auction.view_auctionbid'):
         from auction.models import AuctionBid
 
         bids_week = AuctionBid.objects.filter(created_at__gte=week_ago)
@@ -247,7 +247,7 @@ def build_dashboard(request):
             )
 
     # ----- Ивенты -----
-    if can('events.view_eventnotification'):
+    if modules_for(request).events and can('events.view_eventnotification'):
         from events.models import EventNotification
 
         upcoming = EventNotification.objects.filter(event_date__gte=now.date()).count()
@@ -276,11 +276,11 @@ def build_dashboard(request):
     actions.append(
         {'icon': 'table', 'label': 'Таблица активности', 'url': _url('admin:activity_management')}
     )
-    if can('auction.add_auctionlot'):
+    if modules_for(request).auction and can('auction.add_auctionlot'):
         actions.append(
             {'icon': 'gavel', 'label': 'Новый лот', 'url': _url('admin:auction_auctionlot_add')}
         )
-    if can('events.add_eventnotification'):
+    if modules_for(request).events and can('events.add_eventnotification'):
         actions.append(
             {
                 'icon': 'megaphone',

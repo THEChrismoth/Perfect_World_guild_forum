@@ -1,6 +1,6 @@
 """Боковое меню сайта (templates/includes/site_sidebar.html). Иконки — имена из core/templatetags/ga_admin.py."""
 
-from core.modules import modules_for
+from core.modules import MODULES, modules_for
 from django.urls import reverse
 from django.conf import settings
 
@@ -76,7 +76,7 @@ def build_site_nav(request):
     modules = modules_for(request)
     guild_items = [
         item for item in guild_items
-        if item['module'] not in ('forum', 'skirmishes', 'arena') or getattr(modules, item['module'])
+        if item['module'] not in MODULES or getattr(modules, item['module'])
     ]
     groups = [
         {'title': '', 'items': guild_items},

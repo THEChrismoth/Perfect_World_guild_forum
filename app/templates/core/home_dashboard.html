@@ -6,13 +6,16 @@
 <div class="hd-page hd-dashboard">
     <header class="ui-page-head hd-head"><div><p class="hd-eyebrow">{{ today|date:'l, d E' }} · {{ site_settings.site_name }}</p><h1 class="ui-page-title">Дашборд гильдии</h1><p class="ui-page-sub">{{ user.username }}, ближайшие сборы и всё, что требует вашего внимания.</p></div>{% if is_management_home %}<span class="ui-badge ui-badge-muted">Управление</span>{% endif %}</header>
     <div class="hd-summary-grid">
-        <a class="ui-card hd-summary" href="{% url 'profile_view' user.username %}#points"><div><span>Ваши очки</span><strong>{{ available_points }}</strong><small>Доступно на аукционе</small></div>{% ga_icon 'star' %}</a>
+        <a class="ui-card hd-summary" href="{% url 'profile_view' user.username %}#points"><div><span>Ваши очки</span><strong>{{ available_points }}</strong><small>{% if modules.auction %}Доступно на аукционе{% else %}Очки активности{% endif %}</small></div>{% ga_icon 'star' %}</a>
         <div class="ui-card hd-summary"><div><span>Онлайн в гильдии</span><strong>{{ guild_online }}<small>/{{ guild_total }}</small></strong><small>На сайте за 5 минут</small></div>{% ga_icon 'radio' %}</div>
+        {% if modules.events %}
         <a class="ui-card hd-summary" href="{% url 'events:event_index' %}"><div><span>Предстоящие ивенты</span><strong>{{ upcoming_total }}</strong><small>{% if unanswered_events %}Без вашего ответа: {{ unanswered_events }}{% else %}Ближайшие сборы{% endif %}</small></div>{% ga_icon 'calendar' %}</a>
+        {% endif %}
         {% if modules.skirmishes %}
         <a class="ui-card hd-summary" href="{% if active_skirmish %}{{ active_skirmish.get_absolute_url }}{% else %}{% url 'skirmishes:index' %}{% endif %}"><div><span>Замесы</span><strong>{% if active_skirmish %}1{% else %}0{% endif %}</strong><small>{% if active_skirmish %}Идёт сбор{% else %}Активного сбора нет{% endif %}</small></div>{% ga_icon 'zap' %}</a>
         {% endif %}
     </div>
+    {% if modules.events %}
     <section class="ui-card hd-upcoming">
         <div class="ui-card-head"><h2 class="ui-card-title">{% ga_icon 'calendar' %}Предстоящие ивенты</h2><a class="ui-card-link" href="{% url 'events:event_index' %}">Все ивенты →</a></div>
         <div class="hd-event-grid">
@@ -24,6 +27,7 @@
         {% empty %}<p class="hd-empty-copy">{% if is_management_home %}Отправленных приглашений на ближайшие сборы пока нет.{% else %}У вас пока нет приглашений на ближайшие сборы.{% endif %}</p>{% endfor %}
         </div>
     </section>
+    {% endif %}
     <div class="hd-dashboard-lower">
         {% if modules.skirmishes or is_management_home %}
         <div class="hd-dashboard-stack">
@@ -37,6 +41,8 @@
         <section class="ui-card hd-quick-actions"><div class="ui-card-head"><h2 class="ui-card-title">Быстрые действия</h2></div><div class="hd-action-list">{% for action in quick_actions %}<a class="hd-action" href="{{ action.url }}"><span class="hd-action-icon">{% ga_icon action.icon %}</span><span>{{ action.label }}</span>{% ga_icon 'chevron-right' %}</a>{% endfor %}</div></section>
         {% else %}{% include 'core/includes/home_attention.html' %}{% endif %}
     </div>
-    <nav class="hd-footer" aria-label="Другие разделы"><a href="{% url 'auction:auction_index' %}">{% ga_icon 'gavel' %}Аукцион · лотов: {{ lots_total }}</a>{% if modules.forum %}<a href="{% url 'index' %}">{% ga_icon 'message' %}Форум</a>{% endif %}{% if demo_mode and not is_management_home %}<a href="{% url 'demo:teamspeak' %}">{% ga_icon 'headphones' %}Демонстрация TeamSpeak</a>{% endif %}</nav>
+    {% if modules.auction or modules.forum or demo_mode and not is_management_home %}
+    <nav class="hd-footer" aria-label="Другие разделы">{% if modules.auction %}<a href="{% url 'auction:auction_index' %}">{% ga_icon 'gavel' %}Аукцион · лотов: {{ lots_total }}</a>{% endif %}{% if modules.forum %}<a href="{% url 'index' %}">{% ga_icon 'message' %}Форум</a>{% endif %}{% if demo_mode and not is_management_home %}<a href="{% url 'demo:teamspeak' %}">{% ga_icon 'headphones' %}Демонстрация TeamSpeak</a>{% endif %}</nav>
+    {% endif %}
 </div>
 {% endblock %}

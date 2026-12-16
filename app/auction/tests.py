@@ -51,6 +51,26 @@ class AuctionTestCase(TestCase):
 
 
 class BidTests(AuctionTestCase):
+    def test_disabled_auction_preserves_frozen_bid(self):
+        from core.models import ModuleSettings
+        from .services import finish_expired_lots
+
+        self.bid(self.alice, 15)
+        modules = ModuleSettings.objects.create(pk=1, auction=False)
+        self.assertEqual(self.bid(self.bob, 25).status_code, 404)
+        self.expire_lot()
+        self.assertEqual(finish_expired_lots(), (0, 0))
+        self.assertTrue(self.lot.bids.get(bidder=self.alice).is_frozen)
+        self.alice.profile.refresh_from_db()
+        self.assertEqual(self.alice.profile.activity_points, 100)
+        self.assertEqual(self.alice.profile.get_available_points(), 85)
+        modules.auction = True
+        modules.save()
+        self.assertEqual(finish_expired_lots(), (1, 0))
+        self.assertEqual(finish_expired_lots(), (0, 0))
+        self.alice.profile.refresh_from_db()
+        self.assertEqual(self.alice.profile.activity_points, 85)
+
     def test_scheduled_lot_opens_at_start(self):
         start = timezone.now() + timedelta(minutes=15)
         self.lot.start_date = start

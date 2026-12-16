@@ -18,7 +18,7 @@
             <span class="pf-point-value">{{ points.balance }} <span class="pf-star">⭐</span></span>
         </div>
     </div>
-    <p class="ui-help pf-points-help">Начисляются за посещение ивентов, снимаются за пропуски, тратятся на аукционе.</p>
+    <p class="ui-help pf-points-help">{% if modules.events and modules.auction %}Начисляются за посещение ивентов, снимаются за пропуски, тратятся на аукционе.{% elif modules.events %}Начисляются за посещение ивентов и снимаются за пропуски.{% elif modules.auction %}Доступные очки можно потратить на аукционе.{% else %}Здесь показаны баланс и история операций.{% endif %}</p>
 
     <div class="pf-history-head">
         <h3 class="pf-history-title">{% ga_icon "activity" %}{% if is_owner %}Движение моих очков{% else %}Движение очков{% endif %}</h3>

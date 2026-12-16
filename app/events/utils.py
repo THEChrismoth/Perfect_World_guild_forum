@@ -3,6 +3,7 @@ from django.utils import timezone
 from django.db import transaction
 from journals.actions import record_action
 from journals.models import ActionEntry
+from core.models import ModuleSettings
 from notifications.utils import VOTE_BUTTON, build_message_html, save_notification_batch
 from notifications.models import Notification
 from .models import EventNotification, EventRosterEntry, Party
@@ -56,6 +57,8 @@ def send_event_notification(notification_id, *, actor=None):
         или недоступного для отправки приглашения.
     """
 
+    if not ModuleSettings.load().events:
+        return 0
     try:
         notification = (
             EventNotification.objects.select_for_update(of=('self',))

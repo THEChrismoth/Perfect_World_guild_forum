@@ -184,6 +184,8 @@ def attendance_stats(request):
         sent_at__isnull=False, points_processed_at__isnull=False, event_date__lte=today
     )
     skirmishes = Skirmish.objects.filter(reviewed_at__isnull=False, started_at__lte=timezone.now())
+    if not modules_for(request).events:
+        events = events.none()
     if not modules_for(request).skirmishes:
         skirmishes = skirmishes.none()
     params = request.GET.copy()

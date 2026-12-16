@@ -8,7 +8,7 @@ from django.conf import settings
 from django.conf.urls.static import static
 from django.views.static import serve
 from core.home import home
-from forum.views import forum_upload
+from core.modules import module_upload
 from core.attendance import attendance_stats
 from notifications.push_views import push_worker
 from profiles.arena import arena_list
@@ -17,7 +17,7 @@ from profiles.arena import arena_list
 def public_media_patterns():
     """Раздавать при разработке те же публичные каталоги, что и Caddy на сервере."""
     patterns = []
-    for directory in ('avatars', 'site', 'auction/lots'):
+    for directory in ('avatars', 'site'):
         patterns.extend(
             static(
                 f'{settings.MEDIA_URL}{directory}/',
@@ -29,7 +29,8 @@ def public_media_patterns():
 
 
 urlpatterns = [
-    path('media/forum/posts/<path:path>', forum_upload, name='forum_upload'),
+    path('media/forum/posts/<path:path>', module_upload, {'module': 'forum'}, name='forum_upload'),
+    path('media/auction/lots/<path:path>', module_upload, {'module': 'auction'}, name='auction_upload'),
     path('admin/', admin.site.urls),
     path('sw.js', push_worker, name='push_worker'),
     path('', home, name='home'),

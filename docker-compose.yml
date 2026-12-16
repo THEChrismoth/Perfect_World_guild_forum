@@ -145,7 +145,7 @@ services:
     image: caddy:2-alpine
     # Изменение метки заставляет Compose применить новый Caddyfile при обновлении.
     labels:
-      org.klaner.forum-uploads: django
+      org.klaner.module-uploads: django
     restart: unless-stopped
     environment:
       DOMAIN: ${DOMAIN}

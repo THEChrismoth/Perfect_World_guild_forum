@@ -185,6 +185,9 @@ class SiteSettings(models.Model):
 class ModuleSettings(models.Model):
     """Доступность разделов для всей гильдии."""
 
+    koslist = models.BooleanField('Кос-лист', default=True)
+    auction = models.BooleanField('Аукцион', default=True)
+    events = models.BooleanField('Ивенты', default=True)
     forum = models.BooleanField('Форум', default=True)
     arena = models.BooleanField('Арена Авроры', default=True)
     skirmishes = models.BooleanField('Замесы', default=True)
