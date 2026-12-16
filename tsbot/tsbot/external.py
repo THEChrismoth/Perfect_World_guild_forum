@@ -6,24 +6,36 @@ import subprocess
 import sys
 from contextlib import closing
 
+from .clientquery import ClientQuery
 from .query import QueryError, connect
 from .ssh import SSHQuery, scan_key
-from .tree import channel_paths
+from .tree import attendance_channels, channel_paths
+from .webquery import WebQuery
 
 
 def inspect_server(query, config):
     """Проверить сервер, выбранные каналы и права без записи на сервер."""
-    info = query.command('serverinfo')[0]
-    uid = info['virtualserver_unique_identifier']
+    client = config.get('protocol') == 'client'
+    if client:
+        uid = query.identity
+    else:
+        info = query.command('serverinfo')[0]
+        uid = info['virtualserver_unique_identifier']
     if not uid or config.get('server_uid', uid) != uid:
         raise ValueError('Изменился виртуальный сервер TeamSpeak')
-    query.command('clientlist', '-uid')
-    channels = channel_paths(query.command('channellist'))
+    rows = query.command('channellist')
+    channels = channel_paths(rows)
     result = {'server_uid': uid, 'paths': channels}
     if 'channels' in config and (
         not config['channels'] or not set(config['channels']).issubset(channels)
     ):
         raise ValueError('Канал явки не найден')
+    if client:
+        query.online_clients()
+        if 'channels' in config:
+            query.check_subscriptions(attendance_channels(rows, config['channels']))
+        return result
+    query.command('clientlist', '-uid')
     message = query.command('permget', permsid='i_client_private_textmessage_power')
     if not message or int(message[0]['permvalue']) <= 0:
         raise ValueError('Для подтверждения TS3 ID требуется i_client_private_textmessage_power выше 0')
@@ -82,11 +94,18 @@ def inspect_server(query, config):
 
 def login(config):
     """Открыть сессию выбранного виртуального сервера."""
-    if config.get('protocol', 'raw') == 'ssh':
+    protocol = config.get('protocol', 'raw')
+    if protocol == 'web':
+        return WebQuery(config)
+    if protocol == 'client':
+        return ClientQuery(config)
+    if protocol == 'ssh':
         query = SSHQuery(config)
-    else:
+    elif protocol == 'raw':
         query = connect(config['host'], config['port'], config['password'], None,
                         login=config['login'], sid=None, wait_seconds=0)
+    else:
+        raise ValueError('Неизвестный протокол TS3')
     try:
         if 'sid' in config:
             query.command('use', sid=config['sid'])
@@ -150,4 +169,4 @@ if __name__ == '__main__':
             data = json.load(sys.stdin)
         print(json.dumps(probe(data)))
     except (OSError, QueryError, ValueError, KeyError, IndexError, subprocess.TimeoutExpired) as error:
-        raise SystemExit(f'Проверка ServerQuery не пройдена: {error}')
+        raise SystemExit(f'Проверка TeamSpeak не пройдена: {error}')

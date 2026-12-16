@@ -7,7 +7,7 @@ from pathlib import Path
 from .query import QueryError
 from .setup import guild_channel_perms
 from .site_api import SiteApiError
-from .tree import channel_paths, find_channel
+from .tree import attendance_channels, channel_paths, find_channel
 
 POLL_INTERVAL = 3  # Как часто спрашивать сайт о задачах, секунд
 PRESENCE_INTERVAL = 60  # Как часто отправлять присутствие в каналах во время ивента
@@ -87,7 +87,16 @@ class Bot:
             raise
 
     def online_clients(self):
-        return [c for c in self.query.command('clientlist', '-uid') if c.get('client_type') == '0']
+        if self.config.get('protocol') == 'client':
+            return self.query.online_clients()
+        clients = self.query.command('clientlist', '-uid')
+        if self.config.get('protocol') == 'web':
+            info = self.query.command('serverinfo')[0]
+            if info.get('virtualserver_unique_identifier') != self.config['server_uid']:
+                raise ConnectionError('Изменился сервер WebQuery')
+            if any('client_type' not in c or not c.get('client_unique_identifier') for c in clients):
+                raise ConnectionError('Неполный ответ WebQuery на clientlist')
+        return [c for c in clients if c.get('client_type') == '0']
 
     # ----- задачи -----
 
@@ -105,6 +114,8 @@ class Bot:
             f'откройте ссылку, войдя на сайт: [URL]{payload["url"]}[/URL]'
         )
         for client in clients:
+            if self.config.get('protocol') == 'client':
+                self.query.check_server()
             self.query.command('sendtextmessage', targetmode=1, target=client['clid'], msg=message)
             if 'server_uid' in self.config:
                 continue
@@ -266,9 +277,9 @@ class Bot:
         paths = channel_paths(channels)
         allowed = set(paths)
         if 'server_uid' in self.config:
-            allowed = set(self.config['channels'])
-            while children := {c['cid'] for c in channels if c['pid'] in allowed} - allowed:
-                allowed.update(children)
+            allowed = attendance_channels(channels, self.config['channels'])
+            if self.config.get('protocol') == 'client':
+                self.query.check_subscriptions(allowed)
         return [
             {
                 'uid': c['client_unique_identifier'],

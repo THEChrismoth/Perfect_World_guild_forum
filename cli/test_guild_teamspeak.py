@@ -108,9 +108,33 @@ class TeamSpeakTests(TestCase):
             ask.return_value = '9990'
             self.assertEqual(guild.select_server({}), {'voice_port': 9990})
 
+    def test_api_keys_and_client_restrictions(self):
+        data = {'server_uid': 'abc', 'paths': {'1': ['Guild']}}
+        for method, protocol in [('3', 'web'), ('4', 'client')]:
+            with self.subTest(method=method), patch.object(
+                guild.sys.stdin, 'isatty', return_value=True
+            ), patch.object(guild, 'ask', side_effect=[method, 'example.org', '1234', '1']), patch.object(
+                guild, 'confirm', side_effect=[False, False, False]
+            ) as confirm, patch.object(guild.getpass, 'getpass', return_value='key'), patch.object(
+                guild, 'select_server', return_value={'sid': 4}
+            ) as select, patch.object(guild, 'probe_ts', return_value=data) as probe:
+                config = external_ts()
+                self.assertEqual(config['protocol'], protocol)
+                self.assertEqual(config['api_key'], 'key')
+                self.assertNotIn('password', config)
+                self.assertFalse(config['manage'] or config['rooms'])
+                self.assertEqual(config['channels'], ['1'])
+                self.assertEqual(probe.call_count, 2)
+                if protocol == 'client':
+                    select.assert_not_called()
+                    confirm.assert_not_called()
+                else:
+                    self.assertTrue(config['tls'])
+                    self.assertEqual(config['sid'], 4)
+
     def test_ssh_refusal_precedes_password(self):
         with patch.object(guild.sys.stdin, 'isatty', return_value=True), patch.object(
-            guild, 'ask', side_effect=['ssh', 'example.org', '10022']
+            guild, 'ask', side_effect=['1', 'example.org', '10022']
         ), patch.object(guild, 'confirm', return_value=False), patch.object(
             guild, 'probe_ts', return_value={'fingerprint': 'SHA256:test'}
         ), patch.object(guild.getpass, 'getpass') as password:

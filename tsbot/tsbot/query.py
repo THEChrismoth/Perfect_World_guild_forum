@@ -125,7 +125,7 @@ class ServerQuery:
                         message += f" — ID права {fields['failed_permid']}"
                     raise QueryError(error_id, message)
                 return data
-            if line.startswith(('notify', 'Welcome to the TeamSpeak')) or line in (
+            if line.startswith(('notify', 'selected schandlerid=', 'Welcome to the TeamSpeak')) or line in (
                 'TS3', 'TS3 ServerQuery'
             ):
                 continue  # Уведомления о событиях бот не подписывает, но на всякий случай пропускаем

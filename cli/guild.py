@@ -313,12 +313,20 @@ def choose_ts(args, current=None):
     if current and not preset and not sys.stdin.isatty():
         return None
     if current:
-        info(f'TeamSpeak сейчас: {TS_NAMES[current]}. Enter — сохранить настройки.')
+        label = TS_NAMES[current]
+        if current == 'external':
+            try:
+                protocol = read_ts_config(read_env()).get('protocol', 'raw')
+                label += ' / ' + {'web': 'WebQuery', 'client': 'ClientQuery',
+                                  'ssh': 'ServerQuery SSH', 'raw': 'ServerQuery Raw'}[protocol]
+            except (GuildError, OSError, ValueError, KeyError):
+                warn('Не удалось определить способ подключения. Выберите 2 для перенастройки.')
+        info(f'TeamSpeak сейчас: {label}. Enter — сохранить настройки.')
     if preset:
         return preset
     choices = dict(zip('123', TS_NAMES))
     answer = ask(
-        'TeamSpeak: 1 — встроенный, 2 — внешний ServerQuery, 3 — отключить',
+        'TeamSpeak: 1 — поднять контейнер TS3, 2 — удалённый сервер, 3 — отключить',
         default='0' if current else '1',
         validate=lambda x: None if x in choices or (current and x == '0') else 'Выберите 1, 2 или 3',
     )
@@ -338,7 +346,7 @@ def probe_ts(config):
         input=json.dumps(config), capture=True, check=False,
     )
     if result.returncode:
-        raise GuildError(result.stderr.strip() or 'Ошибка проверки ServerQuery')
+        raise GuildError(result.stderr.strip() or 'Ошибка проверки TeamSpeak')
     return json.loads(result.stdout)
 
 
@@ -369,18 +377,22 @@ def select_server(config):
     return {'sid': selected['id']}
 
 
+def read_ts_config(env):
+    filename = env.get('TS_CONFIG_FILE', '')
+    if not re.fullmatch(r'ts-[a-f0-9]{24}\.json', filename):
+        raise GuildError('Некорректный TS_CONFIG_FILE в .env')
+    return json.loads((ROOT / 'secrets' / filename).read_text(encoding='utf-8'))
+
+
 def cmd_ts_check(args):
-    """Проверить текущий ServerQuery без изменения настроек и очереди задач."""
+    """Проверить подключение TeamSpeak без изменения настроек и очереди задач."""
     env = read_env()
     mode = current_ts(env)
     info(f'TeamSpeak: {TS_NAMES[mode]}')
     if mode == 'off':
         return
     if mode == 'external':
-        filename = env.get('TS_CONFIG_FILE', '')
-        if not re.fullmatch(r'ts-[a-f0-9]{24}\.json', filename):
-            raise GuildError('Некорректный TS_CONFIG_FILE в .env')
-        config = json.loads((ROOT / 'secrets' / filename).read_text(encoding='utf-8'))
+        config = read_ts_config(env)
         info(f"Протокол: {config.get('protocol', 'raw')}, порт {config['port']}")
         data = probe_ts(config)
         info(f"Каналы явки: {', '.join(config['channels'])}")
@@ -392,7 +404,7 @@ def cmd_ts_check(args):
         if result.returncode:
             raise GuildError(result.stderr.strip() or 'Не удалось проверить встроенный сервер')
         data = json.loads(result.stdout)
-    info(f"ServerQuery доступен. Каналов: {len(data['paths'])}")
+    info(f"TeamSpeak доступен. Каналов: {len(data['paths'])}")
     for name, value in data.get('rights', {}).items():
         print(f'  {name} = {value}')
 
@@ -401,28 +413,53 @@ def external_ts():
     """Запросить параметры и проверить выбранные объекты на внешнем сервере."""
     if not sys.stdin.isatty():
         raise GuildError('Для настройки внешнего TS3 нужен терминал')
-    protocol = ask('Протокол ServerQuery (ssh/raw)', default='ssh',
-                   validate=lambda x: None if x in ('ssh', 'raw') else 'Введите ssh или raw')
-    if protocol == 'raw':
-        warn('ServerQuery raw передаёт пароль открытым текстом. Используйте закрытую сеть или VPN.')
-    host = ask('Хост ServerQuery', validate=lambda x: None
+    methods = {'1': 'ssh', '2': 'raw', '3': 'web', '4': 'client'}
+    print('  1 — ServerQuery по SSH (логин и пароль)\n'
+          '  2 — ServerQuery Raw (логин и пароль)\n'
+          '  3 — WebQuery (API-ключ сервера)\n'
+          '  4 — ClientQuery (плагин обычного клиента TS3, только явка и привязка)')
+    choice = ask('Подключение бота', default='1',
+                 validate=lambda x: None if x in methods else 'Выберите способ от 1 до 4')
+    protocol = methods[choice]
+    default = {'ssh': '10022', 'raw': '10011', 'web': '10443', 'client': '25639'}[protocol]
+    if protocol == 'client':
+        info('Оставьте в клиенте TS3 одну вкладку с нужным сервером. Включите ClientQuery, '
+             'подпишитесь на каналы и укажите адрес плагина, доступный из Docker.')
+    if protocol in ('raw', 'client'):
+        warn('Соединение без шифрования. Используйте закрытую сеть или защищённый туннель.')
+    if protocol == 'web':
+        tls = not confirm('Использовать HTTP без шифрования вместо HTTPS? Только для защищённой сети', False)
+        if not tls:
+            warn('HTTP передаёт ключ открытым текстом. Используйте только в защищённой сети.')
+            default = '10080'
+    host = ask('Хост подключения бота', validate=lambda x: None
                if re.fullmatch(r'[\w:][\w.:-]*', x) else 'Укажите имя хоста или IP без порта')
-    default = '10022' if protocol == 'ssh' else '10011'
-    port = int(ask('Порт ServerQuery', default=default, validate=validate_port))
+    port = int(ask('Порт подключения бота', default=default, validate=validate_port))
     config = {'host': host, 'port': port, 'protocol': protocol}
+    if protocol == 'web':
+        config['tls'] = tls
     if protocol == 'ssh':
         key = probe_ts(dict(config, action='key'))
         info(f"Отпечаток SSH: {key['fingerprint']}")
         if not confirm('Отпечаток совпадает с полученным от администратора TS3?', False):
             raise GuildError('Ключ SSH не подтверждён')
         config['ssh_key'] = key['key']
-    config['login'] = ask('Логин ServerQuery', validate=lambda x: None if x else 'Укажите логин')
-    config['password'] = getpass.getpass('Пароль ServerQuery: ')
-    if not config['password']:
-        raise GuildError('Нужен пароль ServerQuery')
-    config.update(select_server(config))
-    config['manage'] = confirm('Разрешить выдачу и отзыв группы?', False)
-    config['rooms'] = confirm('Разрешить создание и удаление личных комнат?', False)
+    if protocol in ('web', 'client'):
+        source = 'WebQuery сервера' if protocol == 'web' else 'плагина ClientQuery'
+        config['api_key'] = getpass.getpass(f'API-ключ {source}: ').strip()
+        if not re.fullmatch(r'[!-~]+', config['api_key']):
+            raise GuildError('Нужен API-ключ без пробелов и управляющих символов')
+    else:
+        config['login'] = ask('Логин ServerQuery', validate=lambda x: None if x else 'Укажите логин')
+        config['password'] = getpass.getpass('Пароль ServerQuery: ')
+        if not config['password']:
+            raise GuildError('Нужен пароль ServerQuery')
+    if protocol == 'client':
+        config.update(manage=False, rooms=False)
+    else:
+        config.update(select_server(config))
+        config['manage'] = confirm('Разрешить выдачу и отзыв группы?', False)
+        config['rooms'] = confirm('Разрешить создание и удаление личных комнат?', False)
     data = probe_ts(config)
     config['server_uid'] = data['server_uid']
     paths = data['paths']
@@ -1392,7 +1429,7 @@ def build_parser():
     restore.add_argument('--no-media', action='store_true', help='восстановить только базу')
     add('admin', cmd_admin, 'добавить администратора сайта')
 
-    add('ts-check', cmd_ts_check, 'проверить подключение и права ServerQuery')
+    add('ts-check', cmd_ts_check, 'проверить подключение и права TeamSpeak')
     add('ts-key', cmd_ts_key, 'ключ администратора TeamSpeak')
 
     add('manage', cmd_manage, 'любая команда Django: guild manage check_auctions').add_argument(
