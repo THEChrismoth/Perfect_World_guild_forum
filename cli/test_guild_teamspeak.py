@@ -127,10 +127,21 @@ class TeamSpeakTests(TestCase):
                 self.assertEqual(probe.call_count, 2)
                 if protocol == 'client':
                     select.assert_not_called()
-                    confirm.assert_not_called()
+                    self.assertEqual(confirm.call_count, 2)
                 else:
                     self.assertTrue(config['tls'])
                     self.assertEqual(config['sid'], 4)
+
+    def test_client_group_and_rooms(self):
+        data = {'server_uid': 'abc', 'paths': {'1': ['Guild']}, 'groups': {'8': 'Members'}}
+        with patch.object(guild.sys.stdin, 'isatty', return_value=True), patch.object(
+            guild, 'ask', side_effect=['4', 'example.org', '25639', '1', '1', '8']
+        ), patch.object(guild, 'confirm', return_value=True), patch.object(
+            guild.getpass, 'getpass', return_value='key'
+        ), patch.object(guild, 'probe_ts', return_value=data):
+            config = external_ts()
+            self.assertTrue(config['manage'] and config['rooms'])
+            self.assertEqual((config['sgid'], config['parent']), ('8', '1'))
 
     def test_ssh_refusal_precedes_password(self):
         with patch.object(guild.sys.stdin, 'isatty', return_value=True), patch.object(

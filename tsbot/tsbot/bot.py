@@ -130,6 +130,9 @@ class Bot:
     def grant_guild(self, payload):
         group_id = self.guild_group_id()
         db_id = self.client_db_id(payload['uid'])
+        if self.config.get('protocol') == 'client':
+            self.query.set_membership(group_id, db_id, True)
+            return {'cldbid': db_id}
         try:
             self.query.command('servergroupaddclient', sgid=group_id, cldbid=db_id)
         except QueryError as error:
@@ -142,7 +145,12 @@ class Bot:
         try:
             db_id = self.client_db_id(payload['uid'])
         except TaskError:
+            if self.config.get('protocol') == 'client':
+                raise
             return {}  # Клиента нет в базе TeamSpeak.
+        if self.config.get('protocol') == 'client':
+            self.query.set_membership(group_id, db_id, False)
+            return {}
         groups = self.query.list('servergroupsbyclientid', cldbid=db_id)
         if any(group['sgid'] == group_id for group in groups):
             self.query.command('servergroupdelclient', sgid=group_id, cldbid=db_id)
@@ -158,18 +166,20 @@ class Bot:
         if any(c['pid'] == parent and c['channel_name'] == name for c in channels):
             raise TaskError(f'Комната «{name}» уже есть — выберите другое название')
 
+        client = self.config.get('protocol') == 'client'
+        permissions = guild_channel_perms(self.config['guild_power'])
         try:
-            cid = self.query.command(
-                'channelcreate', channel_name=name, cpid=parent, channel_flag_permanent=1
-            )[0]['cid']
+            if client:
+                cid = self.query.create_private(parent, name, permissions)
+            else:
+                cid = self.query.command(
+                    'channelcreate', channel_name=name, cpid=parent, channel_flag_permanent=1
+                )[0]['cid']
+                self.query.command('channeladdperm', cid=cid, items=permissions)
         except QueryError as error:
             if error.error_id == ERR_NAME_IN_USE:
                 raise TaskError(f'Комната «{name}» уже есть — выберите другое название') from None
             raise
-        # Комната внутри раздела гильдии — тоже только для гильдии.
-        self.query.command(
-            'channeladdperm', cid=cid, items=guild_channel_perms(self.config['guild_power'])
-        )
 
         result = {'cid': int(cid), 'owner_admin': False}
         try:
@@ -184,9 +194,16 @@ class Bot:
             )
             if admin_group:
                 self.query.command('setclientchannelgroup', cgid=admin_group, cid=cid, cldbid=db_id)
+                if client:
+                    self.query.wait_for(lambda: any(
+                        g.get('cgid') == admin_group and g.get('cldbid') == db_id and g.get('cid') == cid
+                        for g in self.query.command('channelgroupclientlist', cid=cid)
+                    ), 'назначение владельца')
                 result['owner_admin'] = True
-        except TaskError:
-            pass  # Владелец ещё не заходил — комната создана, админом его можно сделать позже
+        except (TaskError, QueryError) as error:
+            if isinstance(error, QueryError) and not client:
+                raise
+            self.log(f'Комната {cid} создана без подтверждения прав владельца: {error}')
         return result
 
     def delete_room(self, payload):
@@ -195,7 +212,12 @@ class Bot:
             if channel['pid'] != self.config['parent']:
                 raise TaskError('Канал вне раздела личных комнат')
         try:
-            self.query.command('channeldelete', cid=payload['cid'], force=1)
+            client = self.config.get('protocol') == 'client'
+            self.query.command('channeldelete', cid=payload['cid'], force=0 if client else 1)
+            if client:
+                self.query.wait_for(lambda: all(
+                    c['cid'] != str(payload['cid']) for c in self.query.command('channellist')
+                ), 'удаление комнаты')
         except QueryError as error:
             if error.error_id != ERR_INVALID_CHANNEL:
                 raise

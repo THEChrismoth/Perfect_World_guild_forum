@@ -395,6 +395,8 @@ def cmd_ts_check(args):
         config = read_ts_config(env)
         info(f"Протокол: {config.get('protocol', 'raw')}, порт {config['port']}")
         data = probe_ts(config)
+        if config.get('protocol') == 'client' and (config['manage'] or config.get('rooms')):
+            warn('Проверены команды и чтение данных. Права записи проверяются при выполнении задач.')
         info(f"Каналы явки: {', '.join(config['channels'])}")
         if config.get('sgid'):
             info(f"Группа: {data['groups'][config['sgid']]}")
@@ -417,7 +419,7 @@ def external_ts():
     print('  1 — ServerQuery по SSH (логин и пароль)\n'
           '  2 — ServerQuery Raw (логин и пароль)\n'
           '  3 — WebQuery (API-ключ сервера)\n'
-          '  4 — ClientQuery (плагин обычного клиента TS3, только явка и привязка)')
+          '  4 — ClientQuery (плагин обычного клиента TS3)')
     choice = ask('Подключение бота', default='1',
                  validate=lambda x: None if x in methods else 'Выберите способ от 1 до 4')
     protocol = methods[choice]
@@ -454,12 +456,13 @@ def external_ts():
         config['password'] = getpass.getpass('Пароль ServerQuery: ')
         if not config['password']:
             raise GuildError('Нужен пароль ServerQuery')
-    if protocol == 'client':
-        config.update(manage=False, rooms=False)
-    else:
+    if protocol != 'client':
         config.update(select_server(config))
-        config['manage'] = confirm('Разрешить выдачу и отзыв группы?', False)
-        config['rooms'] = confirm('Разрешить создание и удаление личных комнат?', False)
+    config['manage'] = confirm('Разрешить выдачу и отзыв группы?', False)
+    config['rooms'] = confirm('Разрешить создание и удаление личных комнат?', False)
+    if protocol == 'client' and (config['manage'] or config['rooms']):
+        warn('Выдайте права отдельной учётной записи бота. Фактические права записи '
+             'можно проверить только при выполнении задач.')
     data = probe_ts(config)
     config['server_uid'] = data['server_uid']
     paths = data['paths']

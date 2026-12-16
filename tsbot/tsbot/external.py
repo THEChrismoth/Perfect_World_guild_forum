@@ -34,12 +34,15 @@ def inspect_server(query, config):
         query.online_clients()
         if 'channels' in config:
             query.check_subscriptions(attendance_channels(rows, config['channels']))
-        return result
-    query.command('clientlist', '-uid')
-    message = query.command('permget', permsid='i_client_private_textmessage_power')
-    if not message or int(message[0]['permvalue']) <= 0:
-        raise ValueError('Для подтверждения TS3 ID требуется i_client_private_textmessage_power выше 0')
-    result['rights'] = {'i_client_private_textmessage_power': int(message[0]['permvalue'])}
+        if not config['manage'] and not config.get('rooms'):
+            return result
+        info = query.command('serverinfo')[0]
+    else:
+        query.command('clientlist', '-uid')
+        message = query.command('permget', permsid='i_client_private_textmessage_power')
+        if not message or int(message[0]['permvalue']) <= 0:
+            raise ValueError('Для подтверждения TS3 ID требуется i_client_private_textmessage_power выше 0')
+        result['rights'] = {'i_client_private_textmessage_power': int(message[0]['permvalue'])}
     rooms = config.get('rooms', config['manage'])
     if not config['manage'] and not rooms:
         return result
@@ -57,9 +60,13 @@ def inspect_server(query, config):
 
     def permissions(sgid):
         rows = query.list('servergrouppermlist', '-permsid', sgid=sgid)
+        if client and any('permsid' not in p for p in rows):
+            raise ValueError('Плагин не вернул имена прав группы. Отключите личные комнаты.')
         return {p['permsid']: int(p['permvalue']) for p in rows}
 
-    group = permissions(config['sgid'])
+    if client:
+        query.check_capabilities(config)
+    group = permissions(config['sgid']) if rooms or not client else {}
     required = {}
     if rooms:
         power = group.get('i_channel_join_power', 0)
@@ -80,6 +87,8 @@ def inspect_server(query, config):
             required[f'i_group_member_{action}_power'] = max(
                 1, group.get(f'i_group_needed_member_{action}_power', 0)
             )
+    if client:
+        return result  # ClientQuery не предоставляет permget для действующих прав.
     rights = query.command('permget', items=[{'permsid': name} for name in required])
     actual = {r['permsid']: int(r['permvalue']) for r in rights}
     result['rights'].update(actual)
