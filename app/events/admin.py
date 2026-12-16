@@ -1,4 +1,5 @@
 from django import forms
+from core.modules import modules_for
 from django.contrib import admin, messages
 from django.core.exceptions import PermissionDenied, ValidationError
 from django.db.models import Count, Q
@@ -46,9 +47,10 @@ class EventTypeForm(forms.ModelForm):
         self.fields['points_present'].label = 'Очки за участие'
         self.fields['points_absent'].label = 'Штраф за пропуск'
         self.fields['min_presence_minutes'].label = 'Минут для зачёта'
-        self.fields['forum_subcategory'].help_text = related_hint(
-            'Раздел для обсуждения ивента.', 'admin:forum_subcategory_changelist', 'Разделы форума'
-        )
+        if 'forum_subcategory' in self.fields:
+            self.fields['forum_subcategory'].help_text = related_hint(
+                'Раздел для обсуждения ивента.', 'admin:forum_subcategory_changelist', 'Разделы форума'
+            )
 
     def clean(self):
         data = super().clean()
@@ -134,6 +136,16 @@ class EventTypeAdmin(EventsAdminMixin, NoRelatedPopupsMixin, admin.ModelAdmin):
             {'fields': ('forum_subcategory', 'icon', 'order'), 'classes': ('collapse',)},
         ),
     )
+
+    def get_fieldsets(self, request, obj=None):
+        sections = super().get_fieldsets(request, obj)
+        if modules_for(request).forum:
+            return sections
+        return [
+            (title, {**options, 'fields': tuple(
+                field for field in options['fields'] if field != 'forum_subcategory'
+            )}) for title, options in sections
+        ]
 
     def get_queryset(self, request):
         return super().get_queryset(request).prefetch_related('roster__parties__members')

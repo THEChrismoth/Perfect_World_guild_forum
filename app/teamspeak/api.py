@@ -16,6 +16,7 @@ import json
 import logging
 from functools import wraps
 
+from core.modules import modules_for
 from django.conf import settings
 from django.contrib.auth.decorators import login_not_required
 from django.db import transaction
@@ -89,7 +90,7 @@ def state(request):
     sessions = attendance.active_sessions(now)
     skirmish_id = (
         Skirmish.objects.filter(ended_at__isnull=True).values_list('pk', flat=True).first()
-    )
+    ) if modules_for(request).skirmishes else None
     return JsonResponse(
         {
             'tasks': [
@@ -149,7 +150,9 @@ def presence(request):
         return JsonResponse({'error': 'Некорректный номер замеса'}, status=400)
     now = timezone.now()
     marks = attendance.record_presence(data['clients'], now)
-    skirmish_marks = record_skirmish_presence(clients, session_id, now)
+    skirmish_marks = (
+        record_skirmish_presence(clients, session_id, now) if modules_for(request).skirmishes else 0
+    )
     attendance.finalize_due(now)
     return JsonResponse({'ok': True, 'marks': marks, 'skirmish_marks': skirmish_marks})
 

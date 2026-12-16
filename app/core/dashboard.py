@@ -8,6 +8,7 @@
 import math
 from datetime import timedelta
 
+from core.modules import modules_for
 from django.contrib.auth.models import Group, User
 from django.db.models import Count
 from django.db.models.functions import TruncDate
@@ -207,7 +208,7 @@ def build_dashboard(request):
         )
 
     # ----- Форум -----
-    if can('forum.view_post'):
+    if modules_for(request).forum and can('forum.view_post'):
         from forum.models import Post, Topic
 
         posts_week = Post.objects.filter(created_at__gte=week_ago).count()
@@ -287,7 +288,7 @@ def build_dashboard(request):
                 'url': _url('admin:events_eventnotification_add'),
             }
         )
-    if can('forum.add_category'):
+    if modules_for(request).forum and can('forum.add_category'):
         actions.append(
             {
                 'icon': 'folder',

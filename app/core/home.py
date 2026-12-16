@@ -2,6 +2,7 @@
 
 from datetime import timedelta
 
+from core.modules import modules_for
 from django.contrib.auth.decorators import login_required
 from django.contrib.auth.models import User
 from django.db.models import Count, Exists, Max, OuterRef, Q, Subquery
@@ -111,13 +112,14 @@ def member_data(user, include_all_events=False):
 @login_required
 def home(request):
     """Показать главную с учётом членства, прав и личных задач игрока."""
+    modules = modules_for(request)
     user = request.user
     member = is_guild_member(user)
     management = member and user.is_staff
     data = {
         'is_member': member,
         'is_management_home': management,
-        'topics': [] if member else recent_topics(user),
+        'topics': [] if member or not modules.forum else recent_topics(user),
         'today': timezone.localdate(),
         'profile': user.profile,
         'quick_actions': [],
@@ -131,7 +133,8 @@ def home(request):
         data.update(member_data(user, include_all_events=include_all))
         from skirmishes.views import widget_data
 
-        data.update(widget_data(user))
+        if modules.skirmishes:
+            data.update(widget_data(user))
         if data['unanswered_events']:
             data['attention'].append(
                 {
@@ -188,6 +191,6 @@ def home(request):
     if management:
         from .home_management import management_data
 
-        data.update(management_data(user))
+        data.update(management_data(user, modules))
     template = 'core/home_dashboard.html' if member else 'core/home.html'
     return render(request, template, data)

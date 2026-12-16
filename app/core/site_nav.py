@@ -1,5 +1,6 @@
 """Боковое меню сайта (templates/includes/site_sidebar.html). Иконки — имена из core/templatetags/ga_admin.py."""
 
+from core.modules import modules_for
 from django.urls import reverse
 from django.conf import settings
 
@@ -8,6 +9,7 @@ from .roles import is_guild_member
 
 def _item(label, icon, url, module, current_module, badge=0):
     return {
+        'module': module,
         'label': label,
         'icon': icon,
         'url': url,
@@ -55,8 +57,8 @@ def build_site_nav(request):
                 'Арена Авроры',
                 'users',
                 reverse('arena_list'),
-                'arena_list',
-                match.url_name if match else '',
+                'arena',
+                'arena' if match and match.url_name == 'arena_list' else '',
             ),
             _item('Аукцион', 'gavel', reverse('auction:auction_index'), 'auction', current),
         ]
@@ -71,6 +73,11 @@ def build_site_nav(request):
         _item('Кос-лист', 'skull', reverse('koslist'), 'koslist', current),
     ]
 
+    modules = modules_for(request)
+    guild_items = [
+        item for item in guild_items
+        if item['module'] not in ('forum', 'skirmishes', 'arena') or getattr(modules, item['module'])
+    ]
     groups = [
         {'title': '', 'items': guild_items},
         {

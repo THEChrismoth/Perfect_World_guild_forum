@@ -4,7 +4,7 @@ from django.conf import settings
 from django.urls import reverse
 
 
-def management_data(user):
+def management_data(user, modules):
     """Вернуть разрешённые быстрые действия для общего дашборда."""
     actions = [
         {
@@ -24,7 +24,7 @@ def management_data(user):
     ]:
         if user.has_perm(permission):
             actions.append({'label': label, 'icon': icon, 'url': reverse(route)})
-    if any(user.has_perm(f'forum.{action}_subcategory') for action in ('view', 'change')):
+    if modules.forum and any(user.has_perm(f'forum.{action}_subcategory') for action in ('view', 'change')):
         actions.append(
             {
                 'label': 'Разделы форума',

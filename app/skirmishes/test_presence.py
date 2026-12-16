@@ -6,6 +6,7 @@ from django.test import TestCase, override_settings
 from django.urls import reverse
 from django.utils import timezone
 
+from core.models import ModuleSettings
 from core.roles import GUILD_GROUP
 from teamspeak.models import TsLink
 from .models import Participant, Skirmish, UnidentifiedPresence
@@ -132,3 +133,16 @@ class PresenceTests(TestCase):
                 HTTP_AUTHORIZATION='Bearer test-token',
             )
             self.assertEqual(response.status_code, 400)
+
+    def test_disabled_module_ignores_stale_report(self):
+        ModuleSettings.objects.create(pk=1, skirmishes=False)
+        headers = {'HTTP_AUTHORIZATION': 'Bearer test-token'}
+        state = self.client.get(reverse('tsbot_api:state'), **headers).json()
+        self.assertIsNone(state['active_skirmish_id'])
+        response = self.client.post(
+            reverse('tsbot_api:presence'),
+            {'clients': self.clients, 'skirmish_id': self.session.pk},
+            content_type='application/json', **headers,
+        )
+        self.assertEqual(response.json()['skirmish_marks'], 0)
+        self.assertFalse(self.session.participants.exists())
