@@ -36,11 +36,14 @@
             <p class="ui-help">Бот TeamSpeak сейчас не на связи — попробуйте позже.</p>
         {% endif %}
     {% else %}
-        {% if not ts_manage %}
-        <div class="ts-note ts-note-success">{% ga_icon "check" %}<span>TS3 ID подтверждён для учёта явки.</span></div>
+        {% if not ts_manage or not ts_access_task %}
+            <div class="ts-note ts-note-success">{% ga_icon "check" %}<span>TS3 ID подтверждён для учёта явки.</span></div>
+        {% elif ts_access_task.status == 'failed' %}
+            <div class="ts-note ts-note-danger">{% ga_icon "alert" %}<span>TS3 ID подтверждён. {% if ts_access_task.type == 'grant_guild' %}Боту не удалось выдать группу гильдии.{% else %}Боту не удалось снять группу гильдии.{% endif %} {{ ts_access_task.error }}</span></div>
+        {% elif ts_access_task.status == 'done' %}
+            <div class="ts-note ts-note-success">{% ga_icon "check" %}<span>TS3 ID подтверждён. {% if ts_access_task.type == 'grant_guild' %}Бот выдал вам группу гильдии.{% else %}Бот снял группу гильдии.{% endif %}</span></div>
         {% else %}
-        <div class="ts-note ts-note-success">{% ga_icon "check" %}<span>TS3 ID подтверждён. О выдаче доступа к комнатам гильдии бот сообщит в уведомлениях.</span></div>
-
+            <div class="ts-note">{% ga_icon "clock" %}<span>TS3 ID подтверждён. {% if ts_access_task.type == 'grant_guild' %}Ожидается выдача группы гильдии.{% else %}Ожидается снятие группы гильдии.{% endif %}</span></div>
         {% endif %}
         {% if ts_allow_rooms %}
         <h3 class="ts-subtitle">Мои комнаты</h3>

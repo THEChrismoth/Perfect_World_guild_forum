@@ -234,6 +234,24 @@ class LinkFlowTests(TestCase):
 
         self.assertFalse(TsTask.objects.exists())
 
+    def test_profile_reports_result_for_confirmed_uid_and_server(self):
+        self.client.post(reverse('teamspeak:request_access'))
+        link = TsLink.objects.get(user=self.user)
+        self.client.get(reverse('teamspeak:confirm', args=[link.token]))
+        grant = TsTask.objects.get(type='grant_guild', user=self.user)
+        url = reverse('profile_view', args=[self.user.username])
+        self.assertContains(self.client.get(url), 'Ожидается выдача группы гильдии')
+        grant.status = 'done'
+        grant.save(update_fields=['status'])
+        for server_key, uid in [('another-server', UID_A), (grant.server_key, UID_B)]:
+            TsTask.objects.create(type='revoke_guild', user=self.user, status='done',
+                                  server_key=server_key, payload={'uid': uid})
+        self.assertContains(self.client.get(url), 'Бот выдал вам группу гильдии')
+        revoke = TsTask.enqueue('revoke_guild', user=self.user, uid=UID_A)
+        revoke.status = 'done'
+        revoke.save(update_fields=['status'])
+        self.assertContains(self.client.get(url), 'Бот снял группу гильдии')
+
     def test_profile_card_shown_to_owner(self):
         response = self.client.get(reverse('profile_view', args=[self.user.username]))
 

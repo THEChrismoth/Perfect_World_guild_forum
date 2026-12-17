@@ -18,6 +18,15 @@ def card_context(request, profile_user):
     """Подготовить блок TeamSpeak профиля для показа его владельцу."""
     ts_settings = TeamSpeakSettings.load()
     link = TsLink.objects.filter(user=profile_user).first()
+    access_task = None
+    if settings.TS_MANAGE and link and link.verified:
+        tasks = TsTask.objects.filter(
+            server_key=settings.TS_SERVER_KEY, user=profile_user, payload__uid=link.uid,
+            type__in=('grant_guild', 'revoke_guild'),
+        )
+        if link.verified_at:
+            tasks = tasks.filter(created_at__gte=link.verified_at)
+        access_task = tasks.order_by('-created_at', '-pk').first()
     last_verify = TsTask.objects.filter(server_key=settings.TS_SERVER_KEY, user=profile_user, type='verify_link').first()
     rooms = list(TsRoom.objects.filter(owner=profile_user, server_key=settings.TS_SERVER_KEY))
     active_rooms = [room for room in rooms if room.status in ('creating', 'active', 'deleting')]
@@ -31,6 +40,7 @@ def card_context(request, profile_user):
         'ts_is_guild_member': check_guild_member(profile_user),
         'ts_uid': (profile_user.profile.ts3_id or '').strip(),
         'ts_link': link,
+        'ts_access_task': access_task,
         'ts_verify_error': last_verify.error
         if last_verify and last_verify.status == 'failed' and link and not link.verified
         else '',
