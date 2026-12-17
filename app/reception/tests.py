@@ -2,6 +2,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from django.contrib.auth.models import Group, Permission, User
+from django.core.files.uploadedfile import SimpleUploadedFile
 from django.test import TestCase, override_settings
 from django.urls import reverse
 
@@ -385,7 +386,22 @@ class ApplicationFormTests(TestCase):
 
         # Раньше здесь был редирект на несуществующий /profile/edit/ и страница 404.
         self.assertRedirects(response, reverse('profile_edit'))
-        self.assertContains(response, 'заполните профиль')
+        self.assertContains(response, 'выберите класс персонажа и сохраните профиль')
+
+    def test_only_plans_required_after_selecting_class(self):
+        self.user.profile.player_class = 'mag'
+        self.user.profile.save()
+        url = reverse('reception:application_form')
+        response = self.client.post(url, {})
+        self.assertContains(response, 'Заявка не отправлена')
+        self.assertFormError(
+            response.context['form'],
+            'development_plans',
+            'Опишите планы на развитие персонажа на ближайшие два месяца.',
+        )
+        self.assertFalse(Application.objects.exists())
+        response = self.client.post(url, {'development_plans': 'Качаться'})
+        self.assertRedirects(response, reverse('reception:application_success'))
 
     def test_class_and_stats_taken_from_profile(self):
         profile = self.user.profile
@@ -419,28 +435,30 @@ class ApplicationFormTests(TestCase):
         application.refresh_from_db()
         self.assertEqual(application.player_class, 'Маг')
 
-    def test_screenshots_required_for_filled_sets(self):
+    def test_filled_sets_allow_submission_without_screenshots(self):
         self.user.profile.player_class = 'mag'
         self.user.profile.save()
+        self.user.gear_sets.update(hp=50000)
         url = reverse('reception:application_form')
+        form = self.client.get(url).context['form']
+        for name in ('screenshot_pa', 'screenshot_pz'):
+            self.assertNotIn('required', str(form[name]))
 
-        # Без скриншота сета ПА заявку не отправить.
         response = self.client.post(url, {'development_plans': 'Качаться'})
-        self.assertContains(response, 'скриншот окна характеристик в сете ПА')
-
-        # Сет ПЗ заполнен — его скриншот тоже нужен.
-        self.user.gear_sets.filter(kind='pz').update(hp=50000)
-        response = self.client.post(
-            url, {'development_plans': 'Качаться', 'screenshot_pa': screenshot()}
-        )
-        self.assertContains(response, 'скриншот окна характеристик в сете ПЗ')
-
-        response = self.client.post(
-            url,
-            {
-                'development_plans': 'Качаться',
-                'screenshot_pa': screenshot(),
-                'screenshot_pz': screenshot(),
-            },
-        )
         self.assertRedirects(response, reverse('reception:application_success'))
+        application = Application.objects.get(user=self.user)
+        self.assertFalse(application.screenshot_pa)
+        self.assertFalse(application.screenshot_pz)
+
+    def test_invalid_application_explains_errors(self):
+        self.user.profile.player_class = 'mag'
+        self.user.profile.save()
+        response = self.client.post(
+            reverse('reception:application_form'),
+            {'development_plans': '   ', 'screenshot_pz': SimpleUploadedFile('bad.png', b'bad')},
+        )
+        self.assertContains(response, 'Заявка не отправлена')
+        self.assertContains(response, 'Опишите планы на развитие персонажа')
+        self.assertContains(response, 'Скриншот сета ПЗ — ')
+        self.assertContains(response, response.context['form'].errors['screenshot_pz'][0])
+        self.assertFalse(Application.objects.exists())
