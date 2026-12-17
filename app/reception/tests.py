@@ -386,7 +386,22 @@ class ApplicationFormTests(TestCase):
 
         # Раньше здесь был редирект на несуществующий /profile/edit/ и страница 404.
         self.assertRedirects(response, reverse('profile_edit'))
-        self.assertContains(response, 'заполните профиль')
+        self.assertContains(response, 'выберите класс персонажа и сохраните профиль')
+
+    def test_only_plans_required_after_selecting_class(self):
+        self.user.profile.player_class = 'mag'
+        self.user.profile.save()
+        url = reverse('reception:application_form')
+        response = self.client.post(url, {})
+        self.assertContains(response, 'Заявка не отправлена')
+        self.assertFormError(
+            response.context['form'],
+            'development_plans',
+            'Опишите планы на развитие персонажа на ближайшие два месяца.',
+        )
+        self.assertFalse(Application.objects.exists())
+        response = self.client.post(url, {'development_plans': 'Качаться'})
+        self.assertRedirects(response, reverse('reception:application_success'))
 
     def test_class_and_stats_taken_from_profile(self):
         profile = self.user.profile

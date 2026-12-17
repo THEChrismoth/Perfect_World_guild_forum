@@ -160,8 +160,7 @@ def home(request):
                 }
             )
     else:
-        gear = user.profile.main_gear()
-        data['profile_ready'] = bool(user.profile.player_class) and not gear.is_empty()
+        data['profile_ready'] = bool(user.profile.player_class)
         data['my_application'] = (
             Application.objects.filter(user=user).order_by('-created_at', '-pk').first()
         )
