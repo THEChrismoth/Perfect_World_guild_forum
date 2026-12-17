@@ -11,7 +11,7 @@
 <div class="ui-page-head">
     <div>
         <h1 class="ui-page-title">Заявка в гильдию</h1>
-        <p class="ui-page-sub">Поля без пометки «необязательно» нужно заполнить</p>
+        <p class="ui-page-sub">Укажите планы на развитие персонажа. Скриншоты можно приложить по желанию.</p>
     </div>
 </div>
 
@@ -30,13 +30,21 @@
 
     <form method="post" enctype="multipart/form-data" class="ui-card ui-form">
         {% csrf_token %}
-        {% if form.non_field_errors %}<div class="ui-error">{{ form.non_field_errors }}</div>{% endif %}
+        {% if form.errors %}
+            <div class="ui-error" role="alert" tabindex="-1" autofocus>
+                <strong>Заявка не отправлена</strong>
+                {{ form.non_field_errors }}
+                {% for field in form %}
+                    {% if field.errors %}<div>{{ field.label }} — {{ field.errors|join:" " }}</div>{% endif %}
+                {% endfor %}
+            </div>
+        {% endif %}
 
         <h2 class="ui-card-title">Планы</h2>
         {% include 'reception/includes/field.html' with field=form.development_plans %}
 
         <h2 class="ui-card-title">Подтверждение характеристик</h2>
-        <p class="rc-muted rc-hint">Откройте в игре окно характеристик персонажа в каждом сете и приложите скриншоты — по ним администратор сверит статы из профиля. Скриншоты видит только администратор.</p>
+        <p class="rc-muted rc-hint">Если хотите подтвердить характеристики из профиля, приложите скриншоты окна характеристик в игре. Их видит только администратор.</p>
         <div class="rc-shot-fields">
             {% for field in form %}
                 {% if field.name|slice:":10" == 'screenshot' %}
@@ -57,6 +65,13 @@
 </div>
 
 <script>
+const plans = document.getElementById('{{ form.development_plans.id_for_label }}');
+function validatePlans() {
+    plans.setCustomValidity(plans.value.trim() ? '' : '{{ form.development_plans.field.error_messages.required|escapejs }}');
+}
+plans.addEventListener('invalid', validatePlans);
+plans.addEventListener('input', validatePlans);
+
 // Скриншот: выбранная картинка сразу видна в своей ячейке.
 document.querySelectorAll('.rc-shot-field input[type="file"]').forEach(function (input) {
     input.addEventListener('change', function () {
