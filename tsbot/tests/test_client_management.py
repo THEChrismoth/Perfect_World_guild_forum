@@ -78,6 +78,19 @@ class ClientManagementTests(TestCase):
         self.assertEqual(writes, ['servergroupaddclient', 'servergroupdelclient'])
         self.assertEqual(self.groups, {'6'})
 
+    def test_select_bot_skips_other_tab(self):
+        query = ClientQuery.__new__(ClientQuery)
+        query.command = Mock(return_value=[{'schandlerid': '2'}, {'schandlerid': '1'}])
+        query.server_identity = Mock(side_effect=['other', 'server'])
+        query.is_bot = Mock(return_value=True)
+        query.select_bot('server')
+        query.command.assert_called_with('use', schandlerid='1')
+        query.is_bot.assert_called_once()
+        query.server_identity = Mock(return_value='server')
+        query.is_bot.return_value = False
+        with self.assertRaises(ConnectionError):
+            query.select_bot('server')
+
     def test_unconfirmed_grant(self):
         self.query.command.side_effect = lambda cmd, **kw: [dict(sgid='6')]
         with self.assertRaises(QueryError):

@@ -26,10 +26,28 @@ class ClientQuery(ServerQuery):
         super().__init__(config['host'], config['port'], delay=0)
         try:
             self.command('auth', apikey=config['api_key'])
+            self.nickname = config.get('bot_nickname')
+            if self.nickname:
+                self.select_bot(config['server_uid'])
             self.identity = self.server_identity()
         except Exception:
             self.close()
             raise
+
+    def select_bot(self, identity):
+        """Выбрать подключение бота независимо от активной вкладки пользователя."""
+        for handler in self.command('serverconnectionhandlerlist'):
+            self.command('use', schandlerid=handler['schandlerid'])
+            try:
+                if self.server_identity() == identity and self.is_bot():
+                    return
+            except (QueryError, IndexError, KeyError):
+                continue
+        raise ConnectionError('Не найдена вкладка клиента бота на заданном сервере')
+
+    def is_bot(self):
+        me = self.command('whoami')[0]['clid']
+        return next(self.variables('client', [me], 'client_nickname'))['client_nickname'] == self.nickname
 
     def _read_line(self):
         line = super()._read_line()
@@ -170,7 +188,7 @@ class ClientQuery(ServerQuery):
         return f"client:{address['ip']}:{address['port']}:{server['virtualserver_created']}"
 
     def check_server(self):
-        if self.server_identity() != self.identity:
+        if self.server_identity() != self.identity or (self.nickname and not self.is_bot()):
             raise ConnectionError('В клиенте TS3 сменился сервер')
 
     def check_subscriptions(self, channels):
