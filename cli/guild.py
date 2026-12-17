@@ -317,7 +317,7 @@ def choose_ts(args, current=None):
         if current == 'external':
             try:
                 protocol = read_ts_config(read_env()).get('protocol', 'raw')
-                label += ' / ' + {'web': 'WebQuery', 'client': 'ClientQuery',
+                label += ' / ' + {'voice': 'автономный бот', 'web': 'WebQuery', 'client': 'ClientQuery',
                                   'ssh': 'ServerQuery SSH', 'raw': 'ServerQuery Raw'}[protocol]
             except (GuildError, OSError, ValueError, KeyError):
                 warn('Не удалось определить способ подключения. Выберите 2 для перенастройки.')
@@ -335,8 +335,8 @@ def choose_ts(args, current=None):
 
 def probe_ts(config):
     """Проверить подключение из Docker, передав пароль через stdin."""
-    if config.get('protocol') == 'ssh':
-        image = ssh_image()
+    if config.get('protocol') in ('ssh', 'voice'):
+        image = external_image()
         options = []
     else:
         image = 'python:3.13-alpine'
@@ -351,9 +351,9 @@ def probe_ts(config):
 
 
 @lru_cache(maxsize=1)
-def ssh_image():
-    """Собрать образ с OpenSSH один раз за сеанс настройки."""
-    info('Подготавливаю контейнер для проверки SSH')
+def external_image():
+    """Собрать образ внешнего бота один раз за сеанс настройки."""
+    info('Подготавливаю контейнер для проверки подключения')
     return run('docker', 'build', '-q', '--target', 'external', './tsbot',
                capture=True).stdout.strip().splitlines()[-1]
 
@@ -384,6 +384,16 @@ def read_ts_config(env):
     return json.loads((ROOT / 'secrets' / filename).read_text(encoding='utf-8'))
 
 
+def check_voice_bot(service):
+    """Проверить свежесть связи без второго подключения с тем же ником."""
+    result = compose('exec', '-T', service, 'python', '-c',
+                     'import os,time; exit(int(time.time()-os.stat("/tmp/voice-online").st_mtime>15))',
+                     capture=True, check=False)
+    if result.returncode:
+        raise GuildError(f'Нет свежего подтверждения связи. Проверьте guild logs {service}')
+    info('Автономный бот на связи с сервером и сайтом. Права записи проверяются при выполнении задач.')
+
+
 def cmd_ts_check(args):
     """Проверить подключение TeamSpeak без изменения настроек и очереди задач."""
     env = read_env()
@@ -394,6 +404,8 @@ def cmd_ts_check(args):
     if mode == 'external':
         config = read_ts_config(env)
         info(f"Протокол: {config.get('protocol', 'raw')}, порт {config['port']}")
+        if config.get('protocol') == 'voice':
+            return check_voice_bot('tsbot-external')
         data = probe_ts(config)
         if config.get('protocol') == 'client' and (config['manage'] or config.get('rooms')):
             warn('Проверены команды и чтение данных. Права записи проверяются при выполнении задач.')
@@ -401,6 +413,9 @@ def cmd_ts_check(args):
         if config.get('sgid'):
             info(f"Группа: {data['groups'][config['sgid']]}")
     else:
+        # Для локальных тестов Compose может заменить только бота у встроенного сервера.
+        if compose('exec', '-T', 'tsbot', 'test', '-f', '/tmp/voice-online', capture=True, check=False).returncode == 0:
+            return check_voice_bot('tsbot')
         result = compose('exec', '-T', 'tsbot', 'python', '-m', 'tsbot.external',
                          '--builtin', capture=True, check=False)
         if result.returncode:
@@ -411,19 +426,34 @@ def cmd_ts_check(args):
         print(f'  {name} = {value}')
 
 
+def voice_identity(host, port):
+    """Сохранить отдельную идентичность для каждого голосового адреса между настройками."""
+    directory = ROOT / 'secrets'
+    directory.mkdir(mode=0o700, exist_ok=True)
+    key = hashlib.sha256(f'{host.lower()}:{port}'.encode()).hexdigest()
+    path = directory / f'voice-{key}.key'
+    if not path.exists():
+        identity = probe_ts({'protocol': 'voice', 'action': 'identity'})['identity']
+        with os.fdopen(os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600),
+                       'w', encoding='utf-8') as file:
+            file.write(identity)
+    return path.read_text(encoding='utf-8')
+
+
 def external_ts():
     """Запросить параметры и проверить выбранные объекты на внешнем сервере."""
     if not sys.stdin.isatty():
         raise GuildError('Для настройки внешнего TS3 нужен терминал')
-    methods = {'1': 'ssh', '2': 'raw', '3': 'web', '4': 'client'}
+    methods = {'1': 'ssh', '2': 'raw', '3': 'web', '4': 'client', '5': 'voice'}
     print('  1 — ServerQuery по SSH (логин и пароль)\n'
           '  2 — ServerQuery Raw (логин и пароль)\n'
           '  3 — WebQuery (API-ключ сервера)\n'
-          '  4 — ClientQuery (плагин обычного клиента TS3)')
+          '  4 — ClientQuery (плагин обычного клиента TS3)\n'
+          '  5 — автономный бот в Docker (голосовой порт TS3, без ClientQuery)')
     choice = ask('Подключение бота', default='1',
-                 validate=lambda x: None if x in methods else 'Выберите способ от 1 до 4')
+                 validate=lambda x: None if x in methods else 'Выберите способ от 1 до 5')
     protocol = methods[choice]
-    default = {'ssh': '10022', 'raw': '10011', 'web': '10443', 'client': '25639'}[protocol]
+    default = {'ssh': '10022', 'raw': '10011', 'web': '10443', 'client': '25639', 'voice': '9987'}[protocol]
     if protocol == 'client':
         info('Оставьте в клиенте TS3 одну вкладку с нужным сервером. Включите ClientQuery, '
              'подпишитесь на каналы и укажите адрес плагина, доступный из Docker.')
@@ -446,7 +476,11 @@ def external_ts():
         if not confirm('Отпечаток совпадает с полученным от администратора TS3?', False):
             raise GuildError('Ключ SSH не подтверждён')
         config['ssh_key'] = key['key']
-    if protocol in ('web', 'client'):
+    if protocol == 'voice':
+        config['nickname'] = ask('Ник автономного бота', default='ClanerBot')
+        config['voice_password'] = getpass.getpass('Пароль сервера TS3 (Enter, если нет): ')
+        config['identity'] = voice_identity(host, port)
+    elif protocol in ('web', 'client'):
         source = 'WebQuery сервера' if protocol == 'web' else 'плагина ClientQuery'
         config['api_key'] = getpass.getpass(f'API-ключ {source}: ').strip()
         if not re.fullmatch(r'[!-~]+', config['api_key']):
@@ -456,15 +490,17 @@ def external_ts():
         config['password'] = getpass.getpass('Пароль ServerQuery: ')
         if not config['password']:
             raise GuildError('Нужен пароль ServerQuery')
-    if protocol != 'client':
+    if protocol not in ('client', 'voice'):
         config.update(select_server(config))
     config['manage'] = confirm('Разрешить выдачу и отзыв группы?', False)
     config['rooms'] = confirm('Разрешить создание и удаление личных комнат?', False)
-    if protocol == 'client' and (config['manage'] or config['rooms']):
+    if protocol in ('client', 'voice') and (config['manage'] or config['rooms']):
         warn('Выдайте права отдельной учётной записи бота. Фактические права записи '
              'можно проверить только при выполнении задач.')
     data = probe_ts(config)
     config['server_uid'] = data['server_uid']
+    if protocol == 'voice':
+        info(f"UID автономного бота: {data['bot_uid']}. Выдайте ему права подписки на каналы и личных сообщений.")
     paths = data['paths']
     if not paths or (config['manage'] or config['rooms']) and not data['groups']:
         raise GuildError('Нет доступных каналов или групп')

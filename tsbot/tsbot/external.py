@@ -10,12 +10,13 @@ from .clientquery import ClientQuery
 from .query import QueryError, connect
 from .ssh import SSHQuery, scan_key
 from .tree import attendance_channels, channel_paths
+from .voice import VoiceQuery
 from .webquery import WebQuery
 
 
 def inspect_server(query, config):
     """Проверить сервер, выбранные каналы и права без записи на сервер."""
-    client = config.get('protocol') == 'client'
+    client = config.get('protocol') in ('client', 'voice')
     if client:
         uid = query.identity
     else:
@@ -31,6 +32,8 @@ def inspect_server(query, config):
     ):
         raise ValueError('Канал явки не найден')
     if client:
+        if config.get('protocol') == 'voice':
+            result['bot_uid'] = query.info['uid']
         query.online_clients()
         if 'channels' in config:
             query.check_subscriptions(attendance_channels(rows, config['channels']))
@@ -106,6 +109,8 @@ def login(config):
     protocol = config.get('protocol', 'raw')
     if protocol == 'web':
         return WebQuery(config)
+    if protocol == 'voice':
+        return VoiceQuery(config)
     if protocol == 'client':
         return ClientQuery(config)
     if protocol == 'ssh':
@@ -163,6 +168,8 @@ def probe(data):
     if data.get('action') == 'key':
         return scan_key(data['host'], data['port'])
     with closing(login(data)) as connection:
+        if data.get('protocol') == 'voice' and data.get('action') == 'identity':
+            return connection.info
         if data.get('action') == 'list':
             return {'servers': list_servers(connection)}
         return inspect_server(connection, data)

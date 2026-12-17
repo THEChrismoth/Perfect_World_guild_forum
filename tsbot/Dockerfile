@@ -12,7 +12,16 @@ COPY channels.json channels.json
 
 CMD ["python", "-m", "tsbot", "run"]
 
+FROM node:24-alpine AS voice
+WORKDIR /voice
+COPY voice/package*.json ./
+RUN npm ci --ignore-scripts --no-audit --no-fund
+
 FROM base AS external
-RUN apk add --no-cache openssh-client-default openssh-client-common
+RUN apk add --no-cache libstdc++ openssh-client-default openssh-client-common
+COPY --from=voice /usr/local/bin/node /usr/local/bin/node
+COPY --from=voice /voice /app/voice
+COPY voice/client.mjs /app/voice/
+
 
 FROM base AS builtin

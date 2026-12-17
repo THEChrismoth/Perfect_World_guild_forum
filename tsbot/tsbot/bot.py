@@ -87,7 +87,7 @@ class Bot:
             raise
 
     def online_clients(self):
-        if self.config.get('protocol') == 'client':
+        if self.config.get('protocol') in ('client', 'voice'):
             return self.query.online_clients()
         clients = self.query.command('clientlist', '-uid')
         if self.config.get('protocol') == 'web':
@@ -114,7 +114,7 @@ class Bot:
             f'откройте ссылку, войдя на сайт: [URL]{payload["url"]}[/URL]'
         )
         for client in clients:
-            if self.config.get('protocol') == 'client':
+            if self.config.get('protocol') in ('client', 'voice'):
                 self.query.check_server()
             self.query.command('sendtextmessage', targetmode=1, target=client['clid'], msg=message)
             if 'server_uid' in self.config:
@@ -130,7 +130,7 @@ class Bot:
     def grant_guild(self, payload):
         group_id = self.guild_group_id()
         db_id = self.client_db_id(payload['uid'])
-        if self.config.get('protocol') == 'client':
+        if self.config.get('protocol') in ('client', 'voice'):
             self.query.set_membership(group_id, db_id, True)
             return {'cldbid': db_id}
         try:
@@ -145,10 +145,10 @@ class Bot:
         try:
             db_id = self.client_db_id(payload['uid'])
         except TaskError:
-            if self.config.get('protocol') == 'client':
+            if self.config.get('protocol') in ('client', 'voice'):
                 raise
             return {}  # Клиента нет в базе TeamSpeak.
-        if self.config.get('protocol') == 'client':
+        if self.config.get('protocol') in ('client', 'voice'):
             self.query.set_membership(group_id, db_id, False)
             return {}
         groups = self.query.list('servergroupsbyclientid', cldbid=db_id)
@@ -166,7 +166,7 @@ class Bot:
         if any(c['pid'] == parent and c['channel_name'] == name for c in channels):
             raise TaskError(f'Комната «{name}» уже есть — выберите другое название')
 
-        client = self.config.get('protocol') == 'client'
+        client = self.config.get('protocol') in ('client', 'voice')
         permissions = guild_channel_perms(self.config['guild_power'])
         try:
             if client:
@@ -212,7 +212,7 @@ class Bot:
             if channel['pid'] != self.config['parent']:
                 raise TaskError('Канал вне раздела личных комнат')
         try:
-            client = self.config.get('protocol') == 'client'
+            client = self.config.get('protocol') in ('client', 'voice')
             self.query.command('channeldelete', cid=payload['cid'], force=0 if client else 1)
             if client:
                 self.query.wait_for(lambda: all(
@@ -300,7 +300,7 @@ class Bot:
         allowed = set(paths)
         if 'server_uid' in self.config:
             allowed = attendance_channels(channels, self.config['channels'])
-            if self.config.get('protocol') == 'client':
+            if self.config.get('protocol') in ('client', 'voice'):
                 self.query.check_subscriptions(allowed)
         return [
             {
@@ -339,6 +339,8 @@ class Bot:
         while True:
             try:
                 self.ensure_connected()
+                if self.config.get('protocol') == 'voice':
+                    self.query.check_server()
                 state = self.api.state()
                 if 'server_uid' in self.config and not getattr(self, 'ready', False):
                     Path('/tmp/connected').touch()
@@ -347,6 +349,8 @@ class Bot:
                     self.log('Связь с сайтом восстановлена')
                     api_error = None
                 self.tick(time.time(), state)
+                if self.config.get('protocol') == 'voice':
+                    Path('/tmp/voice-online').touch()
             except SiteApiError as error:
                 if str(error) != api_error:
                     self.log(f'Нет связи с сайтом: {error}')

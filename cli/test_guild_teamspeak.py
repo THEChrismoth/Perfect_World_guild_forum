@@ -132,6 +132,21 @@ class TeamSpeakTests(TestCase):
                     self.assertTrue(config['tls'])
                     self.assertEqual(config['sid'], 4)
 
+    def test_voice_setup_reuses_identity(self):
+        data = dict(server_uid='server', bot_uid='bot', paths={'1': ['Guild']})
+        with patch.object(guild.sys.stdin, 'isatty', return_value=True), patch.object(
+            guild, 'ask', side_effect=['5', 'ts.example.org', '9987', 'Bot', '1']
+        ), patch.object(guild, 'confirm', return_value=False), patch.object(
+            guild.getpass, 'getpass', return_value='password'
+        ), patch.object(guild, 'probe_ts', side_effect=[{'identity': 'secret'}, data, data]) as probe:
+            config = external_ts()
+            self.assertEqual(config['protocol'], 'voice')
+            self.assertEqual(config['identity'], 'secret')
+            self.assertEqual(config['voice_password'], 'password')
+            self.assertNotIn('api_key', config)
+            self.assertEqual(guild.voice_identity('TS.example.org', 9987), 'secret')
+            self.assertEqual(probe.call_count, 3)
+
     def test_client_group_and_rooms(self):
         data = {'server_uid': 'abc', 'paths': {'1': ['Guild']}, 'groups': {'8': 'Members'}}
         with patch.object(guild.sys.stdin, 'isatty', return_value=True), patch.object(

@@ -6,6 +6,7 @@ setup — только настроить сервер и выйти
 
 import json
 import os
+import signal
 import sys
 from functools import partial
 from pathlib import Path
@@ -80,7 +81,16 @@ def run_bot(connect_query, query, config, guild, ts_data_dir):
     )
     bot.query = query
     log('Бот запущен: жду задач от сайта')
-    bot.run_forever()
+    if config.get('protocol') == 'voice':
+        def stop(signum, frame):
+            raise SystemExit(0)
+
+        signal.signal(signal.SIGTERM, stop)
+    try:
+        bot.run_forever()
+    finally:
+        if bot.query is not None:
+            bot.query.close()
 
 
 if __name__ == '__main__':
