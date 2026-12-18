@@ -36,6 +36,12 @@ class Bot:
         self.last_presence = 0
         self.presence_key = None
         self.last_keepalive = time.time()
+        self.defaults = dict(config)
+        self.default_guild = dict(guild)
+        self.set_handlers()
+
+    def set_handlers(self):
+        config = self.config
         self.handlers = {
             'verify_link': self.verify_link,
             'grant_guild': self.grant_guild,
@@ -45,8 +51,9 @@ class Bot:
             'install_license': self.install_license,
         }
 
-        if 'server_uid' in config:
+        if 'server_uid' in self.defaults:
             self.handlers.pop('install_license')
+        if 'manage' in config:
             if not config['manage']:
                 self.handlers.pop('grant_guild')
                 self.handlers.pop('revoke_guild')
@@ -298,7 +305,7 @@ class Bot:
         channels = self.query.command('channellist')
         paths = channel_paths(channels)
         allowed = set(paths)
-        if 'server_uid' in self.config:
+        if self.config.get('channels') and ('server_uid' in self.config or 'manage' in self.config):
             allowed = attendance_channels(channels, self.config['channels'])
             if self.config.get('protocol') in ('client', 'voice'):
                 self.query.check_subscriptions(allowed)
@@ -335,12 +342,19 @@ class Bot:
             self.last_keepalive = now
 
     def run_forever(self):
+        from .control import Controller
+
+        controller = Controller(self)
         api_error = None
         while True:
             try:
                 self.ensure_connected()
                 if self.config.get('protocol') == 'voice':
                     self.query.check_server()
+                controller.poll()
+                if controller.blocked:
+                    time.sleep(POLL_INTERVAL)
+                    continue
                 state = self.api.state()
                 if 'server_uid' in self.config and not getattr(self, 'ready', False):
                     Path('/tmp/connected').touch()
@@ -360,5 +374,7 @@ class Bot:
                 if self.query is not None:
                     self.query.close()
                 self.query = None
+                controller.active = None
+                controller.refresh_at = 0
                 time.sleep(5)
             time.sleep(POLL_INTERVAL)

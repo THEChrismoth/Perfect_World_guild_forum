@@ -1,10 +1,11 @@
 from django.urls import path
 
-from . import api
+from . import api, control
 
 app_name = 'tsbot_api'
 
 urlpatterns = [
+    path('control/', control.control, name='control'),
     path('state/', api.state, name='state'),
     path('tasks/<int:task_id>/', api.task_result, name='task_result'),
     path('presence/', api.presence, name='presence'),

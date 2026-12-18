@@ -8,7 +8,7 @@ from django.views.decorators.http import require_POST
 
 from profiles.forms import TS3_UID_RE
 from reception.views import check_guild_member
-from .models import TeamSpeakSettings, TsLink, TsRoom, TsTask
+from .models import BotControl, TeamSpeakSettings, TsLink, TsRoom, TsTask
 from .tasks import confirm_link, request_link
 
 ROOM_NAME_MAX = 40
@@ -19,7 +19,8 @@ def card_context(request, profile_user):
     ts_settings = TeamSpeakSettings.load()
     link = TsLink.objects.filter(user=profile_user).first()
     access_task = None
-    if settings.TS_MANAGE and link and link.verified:
+    features = BotControl.features()
+    if features['manage'] and link and link.verified:
         tasks = TsTask.objects.filter(
             server_key=settings.TS_SERVER_KEY, user=profile_user, payload__uid=link.uid,
             type__in=('grant_guild', 'revoke_guild'),
@@ -31,8 +32,8 @@ def card_context(request, profile_user):
     rooms = list(TsRoom.objects.filter(owner=profile_user, server_key=settings.TS_SERVER_KEY))
     active_rooms = [room for room in rooms if room.status in ('creating', 'active', 'deleting')]
     return {
-        'ts_allow_rooms': settings.TS_ROOMS,
-        'ts_manage': settings.TS_MANAGE,
+        'ts_allow_rooms': features['rooms'],
+        'ts_manage': features['manage'],
         'ts_external': settings.TS_MODE == 'external',
         'ts_enabled': settings.TS_MODE != 'off' and ts_settings.bot_last_seen is not None,
         'ts_bot_online': ts_settings.bot_online,
@@ -45,7 +46,7 @@ def card_context(request, profile_user):
         if last_verify and last_verify.status == 'failed' and link and not link.verified
         else '',
         'ts_rooms': rooms,
-        'ts_can_create_room': settings.TS_ROOMS and bool(link and link.verified)
+        'ts_can_create_room': features['rooms'] and bool(link and link.verified)
         and len(active_rooms) < ts_settings.rooms_per_member,
         'ts_room_limit': ts_settings.rooms_per_member,
     }
@@ -103,7 +104,7 @@ def confirm(request, token):
         confirmed = confirm_link(request.user, token)
     except TsLink.DoesNotExist:
         raise Http404('Ссылка не найдена или принадлежит другому аккаунту') from None
-    if confirmed and not settings.TS_MANAGE:
+    if confirmed and not BotControl.features()['manage']:
         messages.success(request, 'TS3 ID подтверждён для учёта явки.')
     elif confirmed:
         messages.success(
@@ -118,7 +119,7 @@ def confirm(request, token):
 @login_required
 @require_POST
 def room_create(request):
-    if not settings.TS_ROOMS:
+    if not BotControl.features()['rooms']:
         raise Http404
     context = card_context(request, request.user)
     name = ' '.join((request.POST.get('name') or '').split())[:ROOM_NAME_MAX]
@@ -148,7 +149,7 @@ def room_create(request):
 @login_required
 @require_POST
 def room_delete(request, room_id):
-    if not settings.TS_ROOMS:
+    if not BotControl.features()['rooms']:
         raise Http404
     room = get_object_or_404(
         TsRoom, pk=room_id, owner=request.user, server_key=settings.TS_SERVER_KEY

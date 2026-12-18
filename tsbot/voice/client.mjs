@@ -25,6 +25,7 @@ async function start(cfg) {
     virtualserver_unique_identifier: client.serverCapabilities.serverUID || 'voice:' + host + ':' + cfg.port + ':' + raw.virtualserver_created,
     virtualserver_default_server_group: raw.virtualserver_default_server_group,
     uid: client.uid,
+    nickname: cfg.nickname,
   }
   await subscribeAllChannels(client)
   client.on('channelCreated', () => subscribeAllChannels(client).catch(() => process.exit(1)))
@@ -40,6 +41,9 @@ async function request({cmd, line, ids, cid, params}) {
     case 'channelcreate':
     case 'channeledit':
       return client.send({command: cmd, params: Object.entries(params), passwords: ['channel_password']})
+    case 'subscribe':
+      await subscribeAllChannels(client)
+      return []
     case 'serverinfo': return [server]
     case 'whoami': return [{clid: String(me.id), cid: String(me.channelID)}]
     case 'clientlist':

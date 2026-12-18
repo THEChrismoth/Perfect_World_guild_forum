@@ -64,6 +64,12 @@ class SiteApi:
         except ValueError:
             raise SiteApiError('Сайт вернул не JSON') from None
 
+    def control(self):
+        return self._request('GET', 'control/')
+
+    def report(self, revision, report):
+        return self._request('POST', 'control/', {'revision': revision, 'report': report})
+
     def state(self):
         """Получить задачи и параметры текущего учёта присутствия."""
         return self._request('GET', 'state/')

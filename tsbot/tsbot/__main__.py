@@ -12,7 +12,7 @@ from functools import partial
 from pathlib import Path
 
 from .bot import Bot
-from .external import open_external
+from .external import login
 from .query import QueryError, connect
 from .setup import Setup, load_config
 from .site_api import SiteApi
@@ -27,7 +27,7 @@ def main():
     if path := os.getenv('TS_EXTERNAL_CONFIG'):
         Path('/tmp/connected').unlink(missing_ok=True)
         config = json.loads(Path(path).read_text(encoding='utf-8'))
-        connect_query = partial(open_external, config)
+        connect_query = partial(login, config)
         query = connect_query()
         run_bot(connect_query, query, config, config, '/tmp')
         return

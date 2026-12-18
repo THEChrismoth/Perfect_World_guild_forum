@@ -26,7 +26,7 @@ from django.views.decorators.csrf import csrf_exempt
 from django.views.decorators.http import require_GET, require_POST
 
 from . import attendance
-from .models import TeamSpeakSettings, TsTask
+from .models import BotControl, TeamSpeakSettings, TsTask
 from .tasks import apply_task_result
 from skirmishes.models import Skirmish
 from skirmishes.presence import record_presence as record_skirmish_presence
@@ -87,12 +87,13 @@ def state(request):
         )
 
     sessions = []
-    if modules_for(request).events:
+    tracking = BotControl.features()['attendance']
+    if tracking and modules_for(request).events:
         attendance.finalize_due(now)
         sessions = attendance.active_sessions(now)
     skirmish_id = (
         Skirmish.objects.filter(ended_at__isnull=True).values_list('pk', flat=True).first()
-    ) if modules_for(request).skirmishes else None
+    ) if tracking and modules_for(request).skirmishes else None
     return JsonResponse(
         {
             'tasks': [
@@ -108,17 +109,22 @@ def state(request):
 
 @bot_api
 @require_POST
+@transaction.atomic
 def task_result(request, task_id):
     data = _json_body(request)
     if data is None:
         return JsonResponse({'error': 'Ожидается JSON'}, status=400)
     try:
-        task = TsTask.objects.get(
-            pk=task_id, server_key=settings.TS_SERVER_KEY, type__in=TsTask.allowed_types()
+        task = TsTask.objects.select_for_update().get(
+            pk=task_id, server_key=settings.TS_SERVER_KEY
         )
     except TsTask.DoesNotExist:
         return JsonResponse({'error': 'Задача не найдена'}, status=404)
 
+    if task.status in ('done', 'failed'):
+        return JsonResponse({'ok': True})
+    if task.status != 'running' and task.type not in TsTask.allowed_types():
+        return JsonResponse({'error': 'Задача не найдена'}, status=404)
     task.status = 'done' if data.get('ok') else 'failed'
     task.result = data.get('data') or None
     task.error = (data.get('error') or '')[:2000]
@@ -134,6 +140,8 @@ def presence(request):
     data = _json_body(request)
     if not isinstance(data, dict) or not isinstance(data.get('clients'), list):
         return JsonResponse({'error': 'Ожидается {"clients": [...]}'}, status=400)
+    if not BotControl.features()['attendance']:
+        return JsonResponse({'ok': True, 'marks': 0, 'skirmish_marks': 0})
     clients = data['clients']
     if len(clients) > 2000 or any(
         not isinstance(client, dict)

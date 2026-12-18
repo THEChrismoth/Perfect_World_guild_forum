@@ -83,6 +83,38 @@ class TeamSpeakSettings(models.Model):
         return hosts[0] if hosts else ''
 
 
+class BotControl(models.Model):
+    """Хранить настройки, подтверждённое состояние и диагностику отдельного TS3."""
+
+    server_key = models.CharField(max_length=64, primary_key=True)
+    options = models.JSONField(default=dict)
+    applied = models.JSONField(default=dict)
+    report = models.JSONField(default=dict)
+    revision = models.PositiveBigIntegerField(default=0)
+    received = models.PositiveBigIntegerField(default=0)
+    action = models.CharField(max_length=32, blank=True)
+    checked_at = models.DateTimeField(null=True)
+    class_groups = models.JSONField(default=dict)
+    assignments = models.JSONField(default=dict)
+    sync_status = models.JSONField(default=dict)
+
+    class Meta:
+        verbose_name = 'Настройки бота'
+        verbose_name_plural = 'Настройки бота'
+
+    @classmethod
+    def current(cls):
+        return cls.objects.get_or_create(server_key=settings.TS_SERVER_KEY)[0]
+
+    @classmethod
+    def features(cls):
+        """Получить применённые флаги с учётом исходных настроек установки."""
+        if settings.TS_MODE == 'off':
+            return dict(manage=False, rooms=False, attendance=False)
+        active = cls.objects.filter(pk=settings.TS_SERVER_KEY).values_list('applied', flat=True).first()
+        return dict(manage=settings.TS_MANAGE, rooms=settings.TS_ROOMS, attendance=True) | (active or {})
+
+
 class TsLink(models.Model):
     """Привязка аккаунта сайта к клиенту TeamSpeak (по уникальному ID клиента)."""
 
@@ -172,12 +204,13 @@ class TsTask(models.Model):
     def allowed_types(cls):
         if settings.TS_MODE == 'off':
             return set()
-        if settings.TS_MODE == 'builtin':
-            return {name for name, _ in cls.TYPE_CHOICES}
+        features = BotControl.features()
         types = {'verify_link'}
-        if settings.TS_MANAGE:
+        if settings.TS_MODE == 'builtin':
+            types.add('install_license')
+        if features['manage']:
             types.update({'grant_guild', 'revoke_guild'})
-        if settings.TS_ROOMS:
+        if features['rooms']:
             types.update({'create_room', 'delete_room'})
         return types
 

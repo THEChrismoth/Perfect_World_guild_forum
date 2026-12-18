@@ -6,7 +6,7 @@ from django.urls import reverse
 from django.utils import timezone
 from django.utils.html import format_html
 
-from .models import EventPresence, TeamSpeakSettings, TsLink, TsRoom, TsTask
+from .models import BotControl, EventPresence, TeamSpeakSettings, TsLink, TsRoom, TsTask
 from .tasks import revoke_link
 
 MAX_LICENSE_SIZE = 64 * 1024
@@ -195,7 +195,7 @@ class TsLinkAdmin(SuperuserOnlyMixin, admin.ModelAdmin):
 class TsRoomAdmin(SuperuserOnlyMixin, admin.ModelAdmin):
     def get_queryset(self, request):
         rooms = super().get_queryset(request)
-        if not settings.TS_ROOMS:
+        if not BotControl.features()['rooms']:
             return rooms.none()
         return rooms.filter(server_key=settings.TS_SERVER_KEY)
 
