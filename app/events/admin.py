@@ -136,7 +136,25 @@ class EventTypeAdmin(EventsAdminMixin, NoRelatedPopupsMixin, admin.ModelAdmin):
     )
 
     def get_queryset(self, request):
-        return super().get_queryset(request).prefetch_related('roster__parties__members')
+        return (
+            super().get_queryset(request)
+            .filter(archived_at__isnull=True)
+            .prefetch_related('roster__parties__members')
+        )
+
+    def get_deleted_objects(self, objs, request):
+        """Показать только архивируемые типы без каскадного удаления составов и дат."""
+        items = [f'{obj} — тип уйдёт в архив. Состав, даты и итоги сохранятся.' for obj in objs]
+        return items, {self.opts.verbose_name_plural: len(items)}, set(), []
+
+    def delete_model(self, request, obj):
+        self.delete_queryset(request, EventType.objects.filter(pk=obj.pk))
+
+    def delete_queryset(self, request, queryset):
+        now = timezone.now()
+        queryset.filter(archived_at__isnull=True).update(
+            is_active=False, archived_at=now, updated_at=now
+        )
 
     def get_urls(self):
         return [
@@ -236,7 +254,11 @@ class PartyAdmin(EventsAdminMixin, NoRelatedPopupsMixin, admin.ModelAdmin):
 
     def changeform_view(self, request, object_id=None, form_url='', extra_context=None):
         """Редактировать отряд через общий сервис проверки состава."""
-        party = get_object_or_404(Party.objects.select_related('event__event_type'), pk=object_id)
+        party = get_object_or_404(
+            Party.objects.select_related('event__event_type'),
+            pk=object_id,
+            event__event_type__archived_at__isnull=True,
+        )
         if not self.has_view_or_change_permission(request, party):
             raise PermissionDenied
         can_edit = self.has_change_permission(request, party)
@@ -332,6 +354,9 @@ class EventNotificationForm(forms.ModelForm):
         for name, label in labels.items():
             if name in self.fields:
                 self.fields[name].label = label
+        if 'event_type' in self.fields:
+            field = self.fields['event_type']
+            field.queryset = field.queryset.filter(archived_at__isnull=True)
         if 'start_time' in self.fields:
             self.fields['start_time'].required = True
         if 'subject' in self.fields:

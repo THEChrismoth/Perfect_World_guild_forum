@@ -267,7 +267,11 @@ def party_edit(request, party_id):
 
     if not request.user.has_perm('events.change_party'):
         raise PermissionDenied
-    party = get_object_or_404(Party.objects.select_related('event__event_type'), pk=party_id)
+    party = get_object_or_404(
+        Party.objects.select_related('event__event_type'),
+        pk=party_id,
+        event__event_type__archived_at__isnull=True,
+    )
     form = PartyRosterForm(request.POST or None, party=party)
     if request.method == 'POST' and form.is_valid():
         try:

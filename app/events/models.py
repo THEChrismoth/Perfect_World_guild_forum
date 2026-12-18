@@ -26,6 +26,7 @@ class EventType(models.Model):
 
     # Активен ли тип.
     is_active = models.BooleanField('Активен', default=True)
+    archived_at = models.DateTimeField('Дата архивации', null=True, editable=False)
 
     # Порядок сортировки.
     order = models.IntegerField('Порядок', default=0)
