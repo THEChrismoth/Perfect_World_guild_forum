@@ -119,42 +119,6 @@ class TeamSpeakSettingsAdmin(SuperuserOnlyMixin, admin.ModelAdmin):
             )
 
 
-@admin.register(TsTask)
-class TsTaskAdmin(SuperuserOnlyMixin, admin.ModelAdmin):
-    list_display = ('created_at', 'type', 'status_display', 'user', 'error_short')
-    list_filter = ('status', 'type')
-    readonly_fields = (
-        'type',
-        'status',
-        'user',
-        'payload',
-        'result',
-        'error',
-        'created_at',
-        'started_at',
-        'finished_at',
-    )
-
-    def has_add_permission(self, request):
-        return False
-
-    def has_change_permission(self, request, obj=None):
-        return False
-
-    @admin.display(description='Статус', ordering='status')
-    def status_display(self, obj):
-        colors = {'done': '#16a34a', 'failed': '#dc2626', 'running': '#0ea5e9'}
-        return format_html(
-            '<strong style="color:{}">{}</strong>',
-            colors.get(obj.status, '#64748b'),
-            obj.get_status_display(),
-        )
-
-    @admin.display(description='Ошибка')
-    def error_short(self, obj):
-        return (obj.error[:80] + '…') if len(obj.error) > 80 else obj.error
-
-
 @admin.register(TsLink)
 class TsLinkAdmin(SuperuserOnlyMixin, admin.ModelAdmin):
     list_display = ('user', 'uid', 'status', 'requested_at', 'verified_at')

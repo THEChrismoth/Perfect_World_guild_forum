@@ -580,8 +580,8 @@ def _system_alerts(now):
         alerts.append(
             _alert(
                 'warning',
-                f'Задачи бота TeamSpeak с ошибкой за сутки: {failed}',
-                _url('admin:teamspeak_tstask_changelist', 'status__exact=failed'),
+                f'Действия бота TeamSpeak с ошибкой за сутки: {failed}',
+                _url('admin:journals_botentry_changelist', 'status__exact=failed'),
                 'Журнал',
             )
         )

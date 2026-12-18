@@ -64,6 +64,7 @@ def prepare_group(bot, code, name, plan, catalog):
                          if g['name'] == name and g['type'] == '1'), None)
         if not sgid:
             raise ValueError(f'Создание группы «{name}» не подтверждено')
+        plan.setdefault('actions', []).append(dict(type='create_class', sgid=sgid, code=code))
         catalog[sgid] = {'name': name}
         plan['groups'][code] = sgid
     if sgid not in catalog or sgid == bot.guild.get('sgid'):
@@ -78,10 +79,11 @@ def prepare_group(bot, code, name, plan, catalog):
             value = upload_icon(bot, encoded)
             query.command('servergroupaddperm', sgid=sgid, permsid='i_icon_id',
                           permvalue=value, permnegated=0, permskip=0)
+            plan.setdefault('actions', []).append(dict(type='class_icon', sgid=sgid, code=code))
     return sgid
 
 
-def reconcile(bot, uid, wanted, assignments):
+def reconcile(bot, uid, wanted, assignments, actions):
     """Снять ранее выданную группу и сохранить назначения других администраторов."""
     query = bot.query
     current = assignments.get(uid)
@@ -92,11 +94,13 @@ def reconcile(bot, uid, wanted, assignments):
             query.command('servergroupdelclient', sgid=current, cldbid=db_id)
             if any(g['sgid'] == current for g in query.list('servergroupsbyclientid', cldbid=db_id)):
                 raise ValueError('Сервер не подтвердил снятие группы')
+            actions.append(dict(type='revoke_class', sgid=current, uid=uid))
         assignments.pop(uid)
     if wanted and wanted not in groups:
         query.command('servergroupaddclient', sgid=wanted, cldbid=db_id)
         if not any(g['sgid'] == wanted for g in query.list('servergroupsbyclientid', cldbid=db_id)):
             raise ValueError('Сервер не подтвердил выдачу группы')
+        actions.append(dict(type='grant_class', sgid=wanted, uid=uid))
         assignments[uid] = wanted
 
 
@@ -123,6 +127,7 @@ class ClassSync:
             plan = bot.api.classes()
             if not plan.get('enabled') or plan['revision'] != revision:
                 return
+            plan['actions'] = []
             self.plan = plan
             self.errors = []
             self.resolved = {}
@@ -158,7 +163,7 @@ class ClassSync:
                 if uid not in self.previous or target != self.previous[uid]:
                     if not target and uid not in plan['assignments']:
                         continue
-                    reconcile(bot, uid, target, plan['assignments'])
+                    reconcile(bot, uid, target, plan['assignments'], plan['actions'])
                     self.previous[uid] = target
         except (QueryError, ValueError, KeyError, IndexError, OSError) as error:
             self.errors.append(str(error))
@@ -167,10 +172,13 @@ class ClassSync:
                 self.users.clear()
         remaining = len(self.pending) + len(self.users)
         result = bot.api.classes({
+            'cursor': plan.get('cursor', 0), 'actions': plan['actions'],
             'revision': revision, 'groups': plan['groups'], 'assignments': plan['assignments'],
             'status': {'remaining': remaining, 'assigned': len(plan['assignments']),
                        'error': ' · '.join(self.errors[:3])},
         })
+        plan['actions'] = []
+        plan['cursor'] = result.get('cursor', 0)
         if not remaining or not result['accepted']:
             self.plan = None
             self.due = time.monotonic() + 30

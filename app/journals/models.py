@@ -2,6 +2,8 @@ from django.conf import settings
 from django.db import models
 from django.utils import timezone
 
+from teamspeak.models import TsTask
+
 
 class ActionEntry(models.Model):
     """Запись управленческого действия с ролью на момент операции."""
@@ -110,3 +112,14 @@ class ErrorEntry(models.Model):
 
     def __str__(self):
         return self.get_issue_display()
+
+
+class BotEntry(TsTask):
+    """Показывать историю задач и действий бота без копирования записей."""
+
+    class Meta:
+        proxy = True
+        verbose_name = 'действие бота TeamSpeak'
+        verbose_name_plural = 'Бот TeamSpeak'
+        default_permissions = ('view',)
+        ordering = ['-created_at', '-pk']

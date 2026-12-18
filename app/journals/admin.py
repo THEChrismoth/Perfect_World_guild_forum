@@ -4,7 +4,7 @@ from django.urls import NoReverseMatch, reverse
 from django.utils.html import format_html, format_html_join
 from django.utils import timezone
 
-from .models import ActionEntry, ErrorEntry
+from .models import ActionEntry, BotEntry, ErrorEntry
 
 
 class ModuleFilter(admin.SimpleListFilter):
@@ -191,3 +191,41 @@ class ErrorEntryAdmin(JournalAdmin):
             resolved_at=None, resolved_by=None
         )
         self.message_user(request, f'Возвращено к разбору: {count}')
+
+
+@admin.register(BotEntry)
+class BotEntryAdmin(JournalAdmin):
+    list_title = 'Журнал действий бота TeamSpeak'
+    list_display = ('action_summary', 'created_at', 'status', 'user', 'details')
+    list_filter = ('status', 'type', 'created_at')
+    list_select_related = ('user',)
+    search_fields = ('user__username', '=pk', 'payload__class_name', 'error')
+    search_help_text = 'Ник игрока, номер записи, класс или текст ошибки.'
+    readonly_fields = (
+        'type', 'status', 'user', 'details', 'server_key', 'parameters', 'result',
+        'error', 'created_at', 'started_at', 'finished_at',
+    )
+    fields = readonly_fields
+
+    @admin.display(description='Действие', ordering='type')
+    def action_summary(self, obj):
+        return format_html(
+            '{}<span class="ga-journal-row-meta">{} · {}<br>{}<br>{}</span>',
+            obj.get_type_display(), obj.get_status_display(), obj.user or 'Бот',
+            self.details(obj), timezone.localtime(obj.created_at).strftime('%d.%m.%Y %H:%M'),
+        )
+
+    @admin.display(description='Подробности')
+    def details(self, obj):
+        parts = [obj.payload.get('class_name'), obj.payload.get('name')]
+        if obj.payload.get('sgid'):
+            parts.append(f"Группа №{obj.payload['sgid']}")
+        if obj.error:
+            parts.append(obj.error[:120])
+        return ' · '.join(filter(None, parts)) or '—'
+
+    @admin.display(description='Параметры')
+    def parameters(self, obj):
+        # Не показывать одноразовую ссылку для подтверждения и пароли комнат.
+        keys = ('username', 'uid', 'room_id', 'cid', 'name', 'sgid', 'class_name', 'max_clients')
+        return {key: obj.payload[key] for key in keys if key in obj.payload} or '—'

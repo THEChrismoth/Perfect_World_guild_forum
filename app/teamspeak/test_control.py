@@ -92,3 +92,59 @@ class ControlTests(TestCase):
             self.assertEqual(response.status_code, 200)
         task.refresh_from_db()
         self.assertEqual(task.status, 'done')
+
+    def test_class_history_is_not_queued_or_duplicated(self):
+        from .tests import make_member, UID_A
+
+        user = make_member('Guard', UID_A, verified=True)
+        row = BotControl.current()
+        row.applied = {'classes': True}
+        row.save()
+        url = reverse('tsbot_api:classes')
+
+        def report(**changes):
+            data = dict(revision=0, cursor=0, groups={'guard': '27'}, assignments={UID_A: '27'},
+                        status={'remaining': 0}, actions=[
+                            dict(type='create_class', sgid='27', code='guard'),
+                            dict(type='class_icon', sgid='27', code='guard'),
+                            dict(type='grant_class', sgid='27', uid=UID_A),
+                        ])
+            return self.client.post(url, {**data, **changes}, content_type='application/json', **bot_headers())
+
+        self.assertFalse(report(revision=1).json()['accepted'])
+        self.assertTrue(report().json()['accepted'])
+        self.assertFalse(report().json()['accepted'])
+        self.assertEqual(TsTask.objects.count(), 3)
+        grant = TsTask.objects.get(type='grant_class')
+        self.assertEqual(grant.user, user)
+        self.assertEqual(grant.payload['class_name'], 'Гвардеец')
+        self.assertEqual(self.client.get(reverse('tsbot_api:state'), **bot_headers()).json()['tasks'], [])
+        self.assertTrue(report(cursor=1, assignments={}, actions=[
+            dict(type='revoke_class', sgid='27', uid=UID_A),
+        ]).json()['accepted'])
+        self.assertEqual(TsTask.objects.get(type='revoke_class').user, user)
+        for cursor in (2, 3):
+            report(cursor=cursor, actions=[], assignments={}, status={'error': 'denied'})
+        self.assertEqual(TsTask.objects.filter(type='sync', status='failed').count(), 1)
+
+    def test_control_reports_once(self):
+        row = BotControl.current()
+        row.revision, row.action = 1, 'reconnect'
+        row.save()
+        for _ in range(2):
+            self.client.post(reverse('tsbot_api:control'), dict(revision=1, report={}),
+                             content_type='application/json', **bot_headers())
+        self.assertEqual(TsTask.objects.filter(type='reconnect', status='done').count(), 1)
+
+    def test_bot_journal_is_read_only_and_hides_confirmation_link(self):
+        from django.contrib.auth.models import User
+
+        task = TsTask.enqueue('verify_link', url='secret-test-link')
+        url = reverse('admin:journals_botentry_changelist')
+        self.client.force_login(User.objects.create_user('staff', is_staff=True))
+        self.assertEqual(self.client.get(url).status_code, 403)
+        self.client.force_login(User.objects.create_superuser('admin'))
+        self.assertContains(self.client.get(url), 'Журнал действий бота TeamSpeak')
+        detail = reverse('admin:journals_botentry_change', args=[task.pk])
+        self.assertNotContains(self.client.get(detail), 'secret-test-link')
+        self.assertEqual(self.client.post(detail, {'status': 'done'}).status_code, 403)

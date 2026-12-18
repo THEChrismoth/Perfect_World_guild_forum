@@ -5,6 +5,7 @@ import io
 from functools import lru_cache
 
 from django.contrib.staticfiles import finders
+from django.db import transaction
 from django.db.models import Q
 from django.http import JsonResponse
 from django.utils import timezone
@@ -13,7 +14,7 @@ from PIL import Image
 
 from profiles.models import CLASS_ICONS, Profile
 from .api import _json_body, bot_api
-from .models import BotControl, GUILD_GROUP, TsLink
+from .models import BotControl, GUILD_GROUP, TsLink, TsTask
 
 
 @lru_cache(maxsize=32)
@@ -43,6 +44,7 @@ def classes(request):
         return JsonResponse({
             'enabled': True,
             'revision': row.revision,
+            'cursor': row.sync_status.get('cursor', 0),
             'groups': row.class_groups,
             'assignments': row.assignments,
             'members': participants(),
@@ -54,8 +56,59 @@ def classes(request):
     if not isinstance(data, dict) or not all(isinstance(data.get(k), dict)
                                             for k in ('groups', 'assignments', 'status')):
         return JsonResponse({'error': 'Некорректная синхронизация'}, status=400)
-    status = {**data['status'], 'time': timezone.now().isoformat()}
-    updated = BotControl.objects.filter(pk=row.pk, revision=data.get('revision')).update(
-        class_groups=data['groups'], assignments=data['assignments'], sync_status=status,
-    )
-    return JsonResponse({'accepted': bool(updated)})
+    actions = data.get('actions', [])
+    if not isinstance(actions, list) or not all(valid_action(item) for item in actions):
+        return JsonResponse({'error': 'Некорректные действия бота'}, status=400)
+    return save_report(row.pk, data, actions)
+
+
+def valid_action(item):
+    """Разрешить только операции синхронизации классов."""
+    if not isinstance(item, dict) or not isinstance(item.get('sgid'), str) or not item['sgid'].isdigit():
+        return False
+    if item.get('type') in ('grant_class', 'revoke_class'):
+        return isinstance(item.get('uid'), str) and 0 < len(item['uid']) <= 64
+    return (item.get('type') in ('create_class', 'class_icon')
+            and isinstance(item.get('code'), str) and item['code'] in CLASS_ICONS)
+
+
+@transaction.atomic
+def save_report(key, data, actions):
+    """Сохранить назначения и журнал одной транзакцией без повторов при повторной доставке."""
+    row = BotControl.objects.select_for_update().get(pk=key)
+    cursor = row.sync_status.get('cursor', 0)
+    if (row.revision != data.get('revision') or not row.applied.get('classes')
+            or data.get('cursor', cursor if not actions else None) != cursor):
+        return JsonResponse({'accepted': False})
+    now = timezone.now()
+    names = dict(Profile.CLASS_CHOICES)
+    codes = {group: code for code, group in data['groups'].items() if isinstance(group, str)}
+    codes.update({group: code for code, group in row.applied.get('mapping', {}).items()})
+    uids = {a['uid'] for a in actions if a['type'] in ('grant_class', 'revoke_class')}
+    users = dict(TsLink.objects.filter(uid__in=uids, status='verified').values_list('uid', 'user_id'))
+    entries = []
+    for item in actions:
+        group = item['sgid']
+        assignment = item['type'] in ('grant_class', 'revoke_class')
+        code = codes.get(group) if assignment else item['code']
+        payload = dict(sgid=group, class_name=names.get(code) or row.report.get('groups', {}).get(group))
+        uid = item['uid'] if assignment else None
+        if uid:
+            payload['uid'] = uid
+        entries.append(TsTask(server_key=key, type=item['type'], payload=payload, user_id=users.get(uid),
+                              status='done', finished_at=now))
+    status = dict(data['status'], time=now.isoformat(), cursor=cursor + 1)
+    previous = row.sync_status.get('last_error')
+    if not status.get('remaining'):
+        error = status.get('error')
+        if error and error != previous:
+            entries.append(TsTask(server_key=key, type='sync', status='failed', finished_at=now,
+                                  error=str(error)[:2000]))
+        previous = error
+    status['last_error'] = previous
+    TsTask.objects.bulk_create(entries)
+    row.class_groups = data['groups']
+    row.assignments = data['assignments']
+    row.sync_status = status
+    row.save(update_fields=['class_groups', 'assignments', 'sync_status'])
+    return JsonResponse({'accepted': True, 'cursor': cursor + 1})
