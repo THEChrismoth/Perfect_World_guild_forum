@@ -29,6 +29,13 @@ class GuildHomeTests(TestCase):
         self.assertContains(self.client.get('/'), 'Добро пожаловать')
         self.assertTemplateUsed(self.client.get('/forum/'), 'forum/forum_index.html')
 
+    def test_candidate_can_apply_with_class_and_no_stats(self):
+        response = self.client.get('/')
+        self.assertContains(response, 'выберите класс персонажа и сохраните профиль')
+        self.user.profile.player_class = 'mag'
+        self.user.profile.save()
+        self.assertContains(self.client.get('/'), reverse('reception:application_form'))
+
     def test_candidate_sees_own_application_without_member_data(self):
         own = Application.objects.create(
             user=self.user, player_class='Маг', development_plans='Personal', status='pending'

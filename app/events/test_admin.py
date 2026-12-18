@@ -56,6 +56,40 @@ class EventAdminTests(TestCase):
         self.assertEqual(response.status_code, 302)
         self.assertEqual(Event.objects.get(event_type=self.kind).notes, 'Постоянные примечания')
 
+    def test_delete_type_preserves_past_invitation_and_roster(self):
+        date = EventNotification.objects.create(
+            event_type=self.kind,
+            event_date=timezone.localdate() - timedelta(days=1),
+            sent_at=timezone.now() - timedelta(days=2),
+            points_processed_at=timezone.now(),
+        )
+        url = reverse('admin:events_eventtype_delete', args=[self.kind.pk])
+        self.assertContains(self.client.get(url), 'тип уйдёт в архив')
+        self.assertEqual(self.client.post(url, {'post': 'yes'}).status_code, 302)
+        self.kind.refresh_from_db()
+        self.assertFalse(self.kind.is_active)
+        self.assertIsNotNone(self.kind.archived_at)
+        self.party.refresh_from_db()
+        date.refresh_from_db()
+        self.assertIsNotNone(date.points_processed_at)
+        history = reverse('admin:events_eventnotification_change', args=[date.pk])
+        self.assertContains(self.client.get(history), self.kind.name)
+        listing = reverse('admin:events_eventtype_changelist')
+        self.assertNotContains(self.client.get(listing), self.kind.name)
+        add = reverse('admin:events_eventnotification_add')
+        self.assertNotContains(self.client.get(add), self.kind.name)
+        self.assertEqual(self.client.get(self.kind.get_absolute_url()).status_code, 404)
+
+    def test_bulk_delete_archives_only_selected_types(self):
+        other = EventType.objects.create(name='Другой ивент')
+        url = reverse('admin:events_eventtype_changelist')
+        data = {'action': 'delete_selected', '_selected_action': [self.kind.pk], 'post': 'yes'}
+        self.assertEqual(self.client.post(url, data).status_code, 302)
+        self.kind.refresh_from_db()
+        self.assertIsNotNone(self.kind.archived_at)
+        other.refresh_from_db()
+        self.assertIsNone(other.archived_at)
+
     def test_roster_page_and_validated_editor(self):
         roster_url = reverse('admin:events_eventtype_roster', args=[self.kind.pk])
         self.assertContains(self.client.get(roster_url), 'Отряд 1')

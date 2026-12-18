@@ -11,6 +11,9 @@ class ApplicationForm(forms.ModelForm):
     class Meta:
         model = Application
         fields = ['development_plans', 'screenshot_pa', 'screenshot_pz']
+        error_messages = {
+            'development_plans': {'required': 'Опишите планы на развитие персонажа на ближайшие два месяца.'},
+        }
         widgets = {
             'development_plans': forms.Textarea(
                 attrs={'rows': 4, 'placeholder': 'Опишите свои планы на развитие...'}
@@ -22,14 +25,6 @@ class ApplicationForm(forms.ModelForm):
     def __init__(self, *args, **kwargs):
         self.user = kwargs.pop('user', None)
         super().__init__(*args, **kwargs)
-        # Скриншот нужен для каждого заполненного сета: по нему администратор сверяет статы.
-        sets = {gear.kind: gear for gear in self.user.gear_sets.all()} if self.user else {}
-        self.fields['screenshot_pa'].required = True
-        self.fields['screenshot_pz'].required = 'pz' in sets and not sets['pz'].is_empty()
-        for kind, name in (('pa', 'ПА'), ('pz', 'ПЗ')):
-            self.fields[f'screenshot_{kind}'].error_messages['required'] = (
-                f'Прикрепите скриншот окна характеристик в сете {name} — по нему администратор сверит статы'
-            )
 
     def save(self, commit=True):
         instance = super().save(commit=False)
