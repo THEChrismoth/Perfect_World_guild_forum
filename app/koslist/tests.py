@@ -7,6 +7,11 @@ from .models import Player
 
 
 class ClassIconTests(TestCase):
+    def test_guard_uses_profile_icon(self):
+        self.assertIn(('guard', 'Гвардеец'), Player.CLASS_CHOICES)
+        self.assertEqual(CLASS_ICONS['guard'], 'class_icon/guard.png')
+        self.assertEqual(Player.CLASS_CHOICES, Profile.CLASS_CHOICES)
+
     def test_every_class_has_existing_icon(self):
         for choices in (Player.CLASS_CHOICES, Profile.CLASS_CHOICES):
             for value, label in choices:
