@@ -35,6 +35,9 @@
                 <div>{{ form.sgid.label_tag }}{{ form.sgid }}{{ form.sgid.errors }}</div>
                 <div>{{ form.parent.label_tag }}{{ form.parent }}{{ form.parent.errors }}</div>
             </div>
+            <label class="tc-check">{{ form.guild_icon }} {{ form.guild_icon.label }}</label>
+            {{ form.guild_icon.errors }}
+            <p>Бот заменит значок выбранной группы и обновит его при смене иконки сайта. Если удалить файл, бот вернёт стандартную иконку сайта.</p>
         </section>
         <section class="tc-box">
             <h2>{{ form.channels.label }}</h2>

@@ -26,6 +26,7 @@ class BotForm(forms.Form):
     attendance = forms.BooleanField(label='Учёт явки', required=False)
     manage = forms.BooleanField(label='Выдача и снятие группы', required=False)
     rooms = forms.BooleanField(label='Личные комнаты', required=False)
+    guild_icon = forms.BooleanField(label='Иконка сайта для группы гильдии', required=False)
     classes = forms.BooleanField(label='Группы классов', required=False)
     auto_groups = forms.BooleanField(label='Создавать недостающие группы', required=False)
     icons = forms.BooleanField(label='Загружать иконки для созданных групп', required=False)
@@ -57,7 +58,7 @@ class BotForm(forms.Form):
 
     def clean(self):
         data = super().clean()
-        if (data.get('manage') or data.get('rooms')) and not data.get('sgid'):
+        if (data.get('manage') or data.get('rooms') or data.get('guild_icon')) and not data.get('sgid'):
             self.add_error('sgid', 'Выберите группу участников гильдии.')
         if data.get('rooms') and not data.get('parent'):
             self.add_error('parent', 'Выберите родительский канал.')
@@ -80,6 +81,8 @@ class BotForm(forms.Form):
             raise forms.ValidationError('Сопоставьте группы классов или включите их создание.')
         if data.get('icons') and self.row.report.get('protocol') == 'client':
             self.add_error('icons', 'Для ClientQuery загрузите иконки в клиенте TS3.')
+        if data.get('guild_icon') and self.row.report.get('protocol') == 'client':
+            self.add_error('guild_icon', 'Для ClientQuery загрузите иконку в клиенте TS3.')
         data['mapping'] = mapping
         return data
 
@@ -112,7 +115,9 @@ def panel(admin, request):
             return redirect(request.path)
     report = row.report
     actions = dict(ACTIONS)
-    if not row.applied.get('classes'):
+    if row.applied.get('guild_icon'):
+        actions['sync'] = 'Синхронизировать группы'
+    elif not row.applied.get('classes'):
         actions.pop('sync')
     if report.get('protocol') not in ('voice', 'client'):
         actions.pop('subscribe')

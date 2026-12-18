@@ -12,6 +12,7 @@ from django.utils import timezone
 from django.views.decorators.http import require_http_methods
 from PIL import Image
 
+from core.models import SiteSettings
 from profiles.models import CLASS_ICONS, Profile
 from .api import _json_body, bot_api
 from .models import BotControl, GUILD_GROUP, TsLink, TsTask
@@ -20,7 +21,21 @@ from .models import BotControl, GUILD_GROUP, TsLink, TsTask
 @lru_cache(maxsize=32)
 def icon(code):
     """Подготовить PNG размером 16 на 16 пикселей для TS3."""
-    with Image.open(finders.find(CLASS_ICONS[code])) as source:
+    return png_icon(finders.find(CLASS_ICONS[code]))
+
+
+def site_icon():
+    """Прочитать текущую иконку без кеширования замен файла под прежним именем."""
+    favicon = SiteSettings.load().favicon
+    if not favicon:
+        return png_icon(finders.find('favicon.ico'))
+    with favicon.open('rb') as stream:
+        return png_icon(stream)
+
+
+def png_icon(file):
+    """Уменьшить значок до размера TeamSpeak с сохранением прозрачности."""
+    with Image.open(file, formats=('PNG', 'ICO')) as source:
         image = source.convert('RGBA').resize((16, 16), Image.Resampling.LANCZOS)
     buf = io.BytesIO()
     image.save(buf, format='PNG', optimize=True)
@@ -39,18 +54,26 @@ def participants():
 def classes(request):
     row = BotControl.current()
     if request.method == 'GET':
-        if not row.applied.get('classes'):
+        classes_enabled = row.applied.get('classes')
+        if not classes_enabled and not row.applied.get('guild_icon'):
             return JsonResponse({'enabled': False})
+        extra = {}
+        if row.applied.get('guild_icon'):
+            try:
+                extra['guild_icon'] = site_icon()
+            except (OSError, ValueError, Image.DecompressionBombError, SyntaxError):
+                extra['icon_error'] = 'Не удалось прочитать иконку сайта. Загрузите PNG или ICO.'
         return JsonResponse({
+            **extra,
             'enabled': True,
             'revision': row.revision,
             'cursor': row.sync_status.get('cursor', 0),
             'groups': row.class_groups,
             'assignments': row.assignments,
-            'members': participants(),
-            'names': dict(Profile.CLASS_CHOICES),
+            'members': participants() if classes_enabled else {},
+            'names': dict(Profile.CLASS_CHOICES) if classes_enabled else {},
             'icons': {key: icon(key) for key, _ in Profile.CLASS_CHOICES}
-            if row.applied.get('icons') else {},
+            if classes_enabled and row.applied.get('icons') else {},
         })
     data = _json_body(request)
     if not isinstance(data, dict) or not all(isinstance(data.get(k), dict)
@@ -66,6 +89,8 @@ def valid_action(item):
     """Разрешить только операции синхронизации классов."""
     if not isinstance(item, dict) or not isinstance(item.get('sgid'), str) or not item['sgid'].isdigit():
         return False
+    if item.get('type') == 'guild_icon':
+        return True
     if item.get('type') in ('grant_class', 'revoke_class'):
         return isinstance(item.get('uid'), str) and 0 < len(item['uid']) <= 64
     return (item.get('type') in ('create_class', 'class_icon')
@@ -77,7 +102,9 @@ def save_report(key, data, actions):
     """Сохранить назначения и журнал одной транзакцией без повторов при повторной доставке."""
     row = BotControl.objects.select_for_update().get(pk=key)
     cursor = row.sync_status.get('cursor', 0)
-    if (row.revision != data.get('revision') or not row.applied.get('classes')
+    classes_enabled = row.applied.get('classes')
+    guild_icon = row.applied.get('guild_icon')
+    if (row.revision != data.get('revision') or not (classes_enabled or guild_icon)
             or data.get('cursor', cursor if not actions else None) != cursor):
         return JsonResponse({'accepted': False})
     now = timezone.now()
@@ -89,6 +116,14 @@ def save_report(key, data, actions):
     entries = []
     for item in actions:
         group = item['sgid']
+        if item['type'] == 'guild_icon':
+            if not guild_icon or group != row.applied.get('sgid'):
+                return JsonResponse({'accepted': False})
+            entries.append(TsTask(server_key=key, type='guild_icon', payload={'sgid': group},
+                                  status='done', finished_at=now))
+            continue
+        if not classes_enabled:
+            return JsonResponse({'accepted': False})
         assignment = item['type'] in ('grant_class', 'revoke_class')
         code = codes.get(group) if assignment else item['code']
         payload = dict(sgid=group, class_name=names.get(code) or row.report.get('groups', {}).get(group))
@@ -107,8 +142,9 @@ def save_report(key, data, actions):
         previous = error
     status['last_error'] = previous
     TsTask.objects.bulk_create(entries)
-    row.class_groups = data['groups']
-    row.assignments = data['assignments']
+    if classes_enabled:
+        row.class_groups = data['groups']
+        row.assignments = data['assignments']
     row.sync_status = status
     row.save(update_fields=['class_groups', 'assignments', 'sync_status'])
     return JsonResponse({'accepted': True, 'cursor': cursor + 1})

@@ -39,6 +39,17 @@ def upload_icon(bot, encoded):
     return crc if crc < 2**31 else crc - 2**32
 
 
+def update_icon(bot, catalog, sgid, encoded):
+    """Загрузить значок только при отличии его контрольной суммы от значка группы."""
+    crc = zlib.crc32(base64.b64decode(encoded, validate=True))
+    if int(catalog[sgid].get('iconid', 0)) & 0xffffffff == crc:
+        return False
+    value = upload_icon(bot, encoded)
+    bot.query.command('servergroupaddperm', sgid=sgid, permsid='i_icon_id',
+                      permvalue=value, permnegated=0, permskip=0)
+    return True
+
+
 def check_group(query, sgid):
     """Разрешить автоматическую выдачу только групп без дополнительных привилегий."""
     permissions = query.list('servergrouppermlist', '-permsid', sgid=sgid)
@@ -73,13 +84,8 @@ def prepare_group(bot, code, name, plan, catalog):
     if not selected:
         plan['groups'][code] = sgid
     encoded = plan['icons'].get(code)
-    if encoded and not selected:
-        crc = zlib.crc32(base64.b64decode(encoded))
-        if int(catalog[sgid].get('iconid', 0)) & 0xffffffff != crc:
-            value = upload_icon(bot, encoded)
-            query.command('servergroupaddperm', sgid=sgid, permsid='i_icon_id',
-                          permvalue=value, permnegated=0, permskip=0)
-            plan.setdefault('actions', []).append(dict(type='class_icon', sgid=sgid, code=code))
+    if encoded and not selected and update_icon(bot, catalog, sgid, encoded):
+        plan.setdefault('actions', []).append(dict(type='class_icon', sgid=sgid, code=code))
     return sgid
 
 
@@ -113,7 +119,7 @@ class ClassSync:
         self.previous = {}
 
     def tick(self, bot, revision, force=False):
-        if not bot.config.get('classes'):
+        if not (bot.config.get('classes') or bot.config.get('guild_icon')):
             self.plan = None
             self.previous = {}
             return
@@ -129,10 +135,10 @@ class ClassSync:
                 return
             plan['actions'] = []
             self.plan = plan
-            self.errors = []
+            self.errors = [plan['icon_error']] if plan.get('icon_error') else []
             self.resolved = {}
             self.pending = list(plan['names'])
-            self.users = sorted(set(plan['members']) | set(plan['assignments']))
+            self.users = sorted(set(plan['members']) | set(plan['assignments'])) if self.pending else []
             self.previous = {uid: self.previous[uid] for uid in self.users if uid in self.previous}
             self.catalog = None
         plan = self.plan
@@ -147,6 +153,18 @@ class ClassSync:
                     raise ValueError('Изменился сервер TS3')
                 self.catalog = {g['sgid']: g for g in query.command('servergrouplist')
                                 if g.get('type') == '1' and g['sgid'] != info['virtualserver_default_server_group']}
+                if bot.config.get('guild_icon') and plan.get('guild_icon'):
+                    sgid = bot.guild['sgid']
+                    try:
+                        if sgid not in self.catalog:
+                            raise ValueError('Группа гильдии недоступна')
+                        if update_icon(bot, self.catalog, sgid, plan['guild_icon']):
+                            plan['actions'].append(dict(type='guild_icon', sgid=sgid))
+                    except (QueryError, ValueError, KeyError, IndexError, OSError) as error:
+                        if isinstance(error, QueryError) and error.error_id == 2568:
+                            self.errors.append('Недостаточно прав для изменения иконки группы гильдии')
+                        else:
+                            self.errors.append(f'Иконка гильдии: {error}')
             deadline = time.monotonic() + 2
             while self.pending and time.monotonic() < deadline:
                 code = self.pending.pop(0)

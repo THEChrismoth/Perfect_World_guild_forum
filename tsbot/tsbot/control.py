@@ -70,7 +70,9 @@ class Controller:
                 report['nickname'] = next(query.variables('client', [me], 'client_nickname'))['client_nickname']
             subscriptions = query.variables('channel', channels, 'channel_flag_are_subscribed')
             report['missing'] = [r['cid'] for r in subscriptions if r.get('channel_flag_are_subscribed') != '1']
-        if chosen['manage'] or chosen['rooms']:
+        if chosen.get('guild_icon') and protocol == 'client':
+            raise ValueError('ClientQuery не поддерживает загрузку иконок')
+        if chosen['manage'] or chosen['rooms'] or chosen.get('guild_icon'):
             if chosen['sgid'] not in groups:
                 raise ValueError('Выберите доступную группу участников без административных прав')
         config.update(chosen)

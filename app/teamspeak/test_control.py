@@ -148,3 +148,46 @@ class ControlTests(TestCase):
         detail = reverse('admin:journals_botentry_change', args=[task.pk])
         self.assertNotContains(self.client.get(detail), 'secret-test-link')
         self.assertEqual(self.client.post(detail, {'status': 'done'}).status_code, 403)
+
+    def test_guild_icon_tracks_replacements_without_class_sync(self):
+        import tempfile
+        from django.contrib.staticfiles import finders
+        from django.core.files import File
+        from core.models import SiteSettings
+        from .classes import icon
+
+        row = BotControl.current()
+        row.applied = dict(guild_icon=True, sgid='7')
+        row.assignments = {'existing': '15'}
+        row.save()
+        url = reverse('tsbot_api:classes')
+
+        def plan():
+            return self.client.get(url, **bot_headers()).json()
+
+        default = plan()['guild_icon']
+        self.assertTrue(default)
+        with tempfile.TemporaryDirectory() as tmp, override_settings(MEDIA_ROOT=tmp):
+            site = SiteSettings.load()
+            for code in ('guard', 'mag'):
+                with open(finders.find(f'class_icon/{code}.png'), 'rb') as file:
+                    site.favicon.save('same.png', File(file))
+                self.assertEqual(plan()['guild_icon'], icon(code))
+            site.favicon.delete()
+            self.assertEqual(plan()['guild_icon'], default)
+        self.assertEqual(plan()['names'], {})
+        data = dict(revision=0, cursor=0, groups={}, assignments={}, status={},
+                    actions=[dict(type='guild_icon', sgid='7')])
+        self.client.post(url, data, content_type='application/json', **bot_headers())
+        self.assertEqual(TsTask.objects.get(type='guild_icon').payload['sgid'], '7')
+        row.refresh_from_db()
+        self.assertEqual(row.assignments, {'existing': '15'})
+
+    def test_guild_icon_requires_group_and_supported_connection(self):
+        from .panel import BotForm
+
+        row = BotControl.current()
+        row.report = dict(protocol='client', groups={'7': 'Guild'})
+        form = BotForm(row, dict(guild_icon=True))
+        self.assertIn('sgid', form.errors)
+        self.assertIn('guild_icon', form.errors)

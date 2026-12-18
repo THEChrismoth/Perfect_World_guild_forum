@@ -1,7 +1,7 @@
 from unittest import TestCase
 from unittest.mock import Mock
 
-from tsbot.classes import prepare_group, reconcile
+from tsbot.classes import prepare_group, reconcile, update_icon
 
 
 class ClassTests(TestCase):
@@ -49,3 +49,13 @@ class ClassTests(TestCase):
         self.bot.query.list.return_value = [{'permsid': 'i_group_member_add_power'}]
         with self.assertRaises(ValueError):
             prepare_group(self.bot, 'mag', 'Маг', {'groups': {}}, {'6': {'name': 'Маг'}})
+
+    def test_matching_signed_icon_does_not_upload_again(self):
+        import zlib
+        import base64
+
+        raw = b'icon'
+        crc = zlib.crc32(raw)
+        current = {'7': {'iconid': str(crc - 2**32)}}
+        self.assertFalse(update_icon(self.bot, current, '7', base64.b64encode(raw)))
+        self.bot.query.command.assert_not_called()
