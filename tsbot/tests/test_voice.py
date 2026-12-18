@@ -7,6 +7,22 @@ from tsbot.voice import VoiceQuery
 
 
 class VoiceTests(TestCase):
+    def test_home_respects_manual_moves_and_retries_only_on_request(self):
+        query = VoiceQuery.__new__(VoiceQuery)
+        query.home_channel = query.home_warning = ''
+        me = [{'clid': '4', 'cid': '1'}]
+        query.command = Mock(side_effect=[me, QueryError(2568, 'denied'), me, [], me])
+        self.assertIn('2568', query.apply_home('2', {'2'}))
+        self.assertIn('2568', query.apply_home('2', {'2'}))
+        self.assertFalse(query.apply_home('2', {'2'}, retry=True))
+        query.command.assert_called_with('clientmove', clid='4', cid='2')
+        query.apply_home('2', {'2'}, retry=True)
+        query.apply_home('', {})
+        self.assertEqual(query.command.call_count, 4)
+        self.assertFalse(query.apply_home('1', {'1'}))
+        query.command.assert_called_with('whoami')
+        self.assertTrue(query.apply_home('1', {}))
+
     @patch('tsbot.voice.subprocess.Popen')
     def test_bad_password_closes_process(self, start):
         start.return_value.stdin = io.StringIO()

@@ -12,6 +12,7 @@
         {% if pending %}<p role="status">Ожидаем ответ бота</p>{% endif %}
         {% if report.error %}<p class="tc-error" role="alert">{{ report.error }}. Действуют последние подтверждённые настройки.</p>{% endif %}
         {% if report.warning %}<p class="tc-error">{{ report.warning }}</p>{% endif %}
+        {% if report.home_warning %}<p class="tc-error" role="alert">{{ report.home_warning }}</p>{% endif %}
         {% if missing %}<details><summary>Нет подписки на {{ missing|length }} каналов</summary>{{ missing|join:", " }}</details>{% endif %}
         {% if report.note %}<p>{{ report.note }}</p>{% endif %}
         {% if report.rights %}<details><summary>Права бота</summary>{% for key, value in report.rights.items %}<p>{{ key }} · {{ value }}</p>{% endfor %}</details>{% endif %}
@@ -34,6 +35,11 @@
             <div class="tc-grid">
                 <div>{{ form.sgid.label_tag }}{{ form.sgid }}{{ form.sgid.errors }}</div>
                 <div>{{ form.parent.label_tag }}{{ form.parent }}{{ form.parent.errors }}</div>
+                {% if report.protocol == 'voice' %}
+                <div>{{ form.home_channel.label_tag }}{{ form.home_channel }}{{ form.home_channel.errors }}
+                    <p>Бот перейдёт сюда при выборе нового канала и после каждого подключения. Вручную его можно переместить до следующего входа.</p>
+                </div>
+                {% endif %}
             </div>
             <label class="tc-check">{{ form.guild_icon }} {{ form.guild_icon.label }}</label>
             {{ form.guild_icon.errors }}

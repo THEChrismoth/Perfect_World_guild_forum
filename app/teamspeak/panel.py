@@ -32,6 +32,7 @@ class BotForm(forms.Form):
     icons = forms.BooleanField(label='Загружать иконки для созданных групп', required=False)
     sgid = forms.ChoiceField(label='Группа гильдии', required=False)
     parent = forms.ChoiceField(label='Раздел личных комнат', required=False)
+    home_channel = forms.ChoiceField(label='Домашний канал бота', required=False)
     channels = forms.MultipleChoiceField(
         label='Каналы явки с подканалами', widget=forms.CheckboxSelectMultiple, required=False,
     )
@@ -44,6 +45,7 @@ class BotForm(forms.Form):
         channels = row.report.get('channels', {})
         self.fields['sgid'].choices = [('', 'Выберите группу'), *groups.items()]
         self.fields['parent'].choices = [('', 'Выберите канал'), *channels.items()]
+        self.fields['home_channel'].choices = [('', 'По умолчанию на сервере'), *channels.items()]
         self.fields['channels'].choices = channels.items()
         self.class_fields = []
         for code, name in Profile.CLASS_CHOICES:
@@ -58,6 +60,8 @@ class BotForm(forms.Form):
 
     def clean(self):
         data = super().clean()
+        if data.get('home_channel') and self.row.report.get('protocol') != 'voice':
+            self.add_error('home_channel', 'Домашний канал доступен только автономному боту.')
         if (data.get('manage') or data.get('rooms') or data.get('guild_icon')) and not data.get('sgid'):
             self.add_error('sgid', 'Выберите группу участников гильдии.')
         if data.get('rooms') and not data.get('parent'):

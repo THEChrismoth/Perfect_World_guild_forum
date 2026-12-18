@@ -81,6 +81,10 @@ class Controller:
         if not config.get('manage') and not config.get('rooms'):
             config.pop('sgid', None)
         result = inspect_server(query, config)
+        if protocol == 'voice':
+            warning = query.apply_home(chosen.get('home_channel', ''), channels, retry=action == 'save')
+            if warning:
+                report['home_warning'] = warning
         report['rights'] = result.get('rights', {})
         if client:
             report['note'] = 'Команды и чтение проверены. Права записи проверяются при выполнении задач.'

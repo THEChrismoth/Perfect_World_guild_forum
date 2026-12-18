@@ -10,6 +10,8 @@ from .query import QueryError, build_command
 
 class VoiceQuery(ClientQuery):
     def __init__(self, config):
+        self.home_channel = ''
+        self.home_warning = ''
         self.process = subprocess.Popen(
             ['node', str(Path(__file__).resolve().parents[1] / 'voice' / 'client.mjs')],
             stdin=subprocess.PIPE, stdout=subprocess.PIPE, encoding='utf-8',
@@ -62,6 +64,29 @@ class VoiceQuery(ClientQuery):
         if kind != 'channel':
             raise ValueError('Ожидались свойства каналов')
         return iter(self.exchange(dict(cmd='channelvariable', ids=list(ids))))
+
+    def apply_home(self, cid, channels, retry=False):
+        """Перейти в выбранную комнату один раз за подключение, сохраняя ручные перемещения."""
+        if cid and cid not in channels:
+            self.home_channel = cid
+            self.home_warning = 'Домашний канал недоступен. Выберите другой канал.'
+            return self.home_warning
+        if cid == self.home_channel and not (retry and self.home_warning):
+            return self.home_warning
+        self.home_channel = cid
+        self.home_warning = ''
+        if not cid:
+            return ''
+        try:
+            me = self.command('whoami')[0]
+            if me['cid'] != cid:
+                self.command('clientmove', clid=me['clid'], cid=cid)
+        except QueryError as error:
+            self.home_warning = (
+                f'Не удалось войти в домашний канал (код {error.error_id}). '
+                'Проверьте права бота, пароль и свободные места. Затем сохраните настройки повторно.'
+            )
+        return self.home_warning
 
     def check_server(self):
         if self.command('serverinfo')[0]['virtualserver_unique_identifier'] != self.identity:

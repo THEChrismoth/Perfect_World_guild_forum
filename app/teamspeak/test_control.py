@@ -7,6 +7,16 @@ from .tests import TOKEN, bot_headers
 
 @override_settings(TSBOT_API_TOKEN=TOKEN)
 class ControlTests(TestCase):
+    def test_home_channel_only_for_voice_and_known_channels(self):
+        from .panel import BotForm
+
+        row = BotControl.current()
+        row.report = dict(protocol='voice', channels={'1': 'Гостиная'})
+        self.assertTrue(BotForm(row, {'home_channel': '1'}).is_valid())
+        self.assertIn('home_channel', BotForm(row, {'home_channel': '2'}).errors)
+        row.report['protocol'] = 'client'
+        self.assertIn('home_channel', BotForm(row, {'home_channel': '1'}).errors)
+
     def test_acknowledgement_is_bound_to_revision(self):
         row = BotControl.current()
         row.options = dict(manage=False, rooms=False, attendance=False)
