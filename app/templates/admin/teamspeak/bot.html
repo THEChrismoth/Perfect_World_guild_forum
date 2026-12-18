@@ -1,0 +1,70 @@
+{% extends "admin/base_site.html" %}
+{% load static ga_admin %}
+{% block extrastyle %}{{ block.super }}<link rel="stylesheet" href="{% static 'admin/css/teamspeak.css' %}">{% endblock %}
+{% block breadcrumbs %}<div class="breadcrumbs"><a href="{% url 'admin:index' %}">Дашборд</a> &rsaquo; TeamSpeak &rsaquo; Настройки бота</div>{% endblock %}
+{% block content %}
+<div class="tc" {% if pending or row.sync_status.remaining %}data-wait{% endif %}>
+    <section class="tc-box">
+        <header><strong>{{ report.nickname|default:"TeamSpeak" }}</strong>
+            <span class="tc-state{% if online %} online{% endif %}">{% if off %}Интеграция отключена{% elif online %}На связи{% else %}Нет связи{% endif %}</span>
+        </header>
+        <p>{{ protocol }} · Видно каналов {{ visible }} из {{ report.channels|length }}{% if row.checked_at %} · Проверка {{ row.checked_at|date:"d.m H:i:s" }}{% endif %}</p>
+        {% if pending %}<p role="status">Ожидаем ответ бота</p>{% endif %}
+        {% if report.error %}<p class="tc-error" role="alert">{{ report.error }}. Действуют последние подтверждённые настройки.</p>{% endif %}
+        {% if report.warning %}<p class="tc-error">{{ report.warning }}</p>{% endif %}
+        {% if missing %}<details><summary>Нет подписки на {{ missing|length }} каналов</summary>{{ missing|join:", " }}</details>{% endif %}
+        {% if report.note %}<p>{{ report.note }}</p>{% endif %}
+        {% if report.rights %}<details><summary>Права бота</summary>{% for key, value in report.rights.items %}<p>{{ key }} · {{ value }}</p>{% endfor %}</details>{% endif %}
+        {% if not off %}
+        <form method="post" class="tc-actions">{% csrf_token %}
+            <input type="hidden" name="revision" value="{{ row.revision }}">
+            {% for action, label in actions.items %}<button type="submit" name="action" value="{{ action }}">{{ label }}</button>{% endfor %}
+        </form>
+        {% endif %}
+    </section>
+    {% if not off and report.channels %}
+    <form method="post" id="tc-config">{% csrf_token %}
+        <input type="hidden" name="revision" value="{{ row.revision }}">
+        {{ form.non_field_errors }}
+        <section class="tc-box">
+            <h2>Функции бота</h2>
+            <div class="tc-grid">
+                {% for field in features %}<label class="tc-toggle">{{ field.label }} {{ field }}</label>{% endfor %}
+            </div>
+            <div class="tc-grid">
+                <div>{{ form.sgid.label_tag }}{{ form.sgid }}{{ form.sgid.errors }}</div>
+                <div>{{ form.parent.label_tag }}{{ form.parent }}{{ form.parent.errors }}</div>
+            </div>
+        </section>
+        <section class="tc-box">
+            <h2>{{ form.channels.label }}</h2>
+            <p>Отметьте родительский канал, чтобы учитывать все вложенные комнаты.{% if report.protocol == 'builtin' %} Без отметок учитываются все каналы.{% endif %}</p>
+            {{ form.channels.errors }}
+            <div class="tc-list">{{ form.channels }}</div>
+        </section>
+        <section class="tc-box">
+            <h2>Группы классов</h2>
+            <p>Бот учитывает класс из профиля. Для ручного выбора подходят только группы без дополнительных прав.</p>
+            {% if row.sync_status %}<p>Назначено ботом {{ row.sync_status.assigned }} · Осталось проверить {{ row.sync_status.remaining }}</p>
+                {% if row.sync_status.error %}<p class="tc-error">{{ row.sync_status.error }}</p>{% endif %}
+            {% endif %}
+            <label class="tc-check">{{ form.auto_groups }} {{ form.auto_groups.label }}</label>
+            <label class="tc-check">{{ form.icons }} {{ form.icons.label }}</label>{{ form.icons.errors }}
+            <details {% if form.errors %}open{% endif %}><summary>Сопоставление классов и групп</summary>
+                <div class="tc-grid">{% for field, icon in form.class_fields %}
+                    <div><label for="{{ field.id_for_label }}"><img width="20" height="20" src="{% static icon %}" alt=""> {{ field.label }}</label>{{ field }}{{ field.errors }}</div>
+                {% endfor %}</div>
+            </details>
+        </section>
+        <input type="submit" class="default" value="Сохранить настройки">
+    </form>
+    {% endif %}
+</div>
+<script>
+const panel = document.querySelector('.tc[data-wait]');
+if (panel && !panel.querySelector('.errorlist')) {
+    const refresh = setTimeout(() => location.reload(), 5000);
+    panel.addEventListener('input', () => clearTimeout(refresh), {once: true});
+}
+</script>
+{% endblock %}

@@ -8,6 +8,7 @@ from django.utils.html import format_html
 
 from .models import BotControl, EventPresence, TeamSpeakSettings, TsLink, TsRoom, TsTask
 from .tasks import revoke_link
+from .panel import panel
 
 MAX_LICENSE_SIZE = 64 * 1024
 
@@ -254,3 +255,21 @@ class EventPresenceAdmin(SuperuserOnlyMixin, admin.ModelAdmin):
 
     def has_add_permission(self, request):
         return False
+
+
+@admin.register(BotControl)
+class BotControlAdmin(SuperuserOnlyMixin, admin.ModelAdmin):
+    def has_add_permission(self, request):
+        return False
+
+    def has_delete_permission(self, request, obj=None):
+        return False
+
+    def get_urls(self):
+        from django.urls import path
+
+        return [path('', self.admin_site.admin_view(self.changelist_view),
+                     name='teamspeak_botcontrol_changelist')]
+
+    def changelist_view(self, request, extra_context=None):
+        return panel(self, request)
