@@ -3,23 +3,26 @@
 import os
 import time
 
+from .classes import ClassSync
 from .external import inspect_server
 from .query import QueryError
 from .tree import channel_paths, find_channel
 
 
 def selectable_groups(query, default):
-    """Исключить шаблоны, гостевую группу и группы с административной силой назначения."""
+    """Исключить шаблоны, гостевую группу и штатную административную группу."""
     return {
         row['sgid']: row['name'] for row in query.command('servergrouplist')
         if row.get('type') == '1' and row['sgid'] != default
-        and row['name'].casefold() != 'server admin' and int(row.get('n_member_addp', 0)) < 75
+        and row['name'].casefold() != 'server admin'
     }
 
 
 class Controller:
     def __init__(self, bot):
         self.bot = bot
+        self.classes = ClassSync()
+        self.force_sync = False
         self.refresh_at = 0
         self.revision = None
         self.active = None
@@ -112,5 +115,6 @@ class Controller:
             self.blocked = True
             self.refresh_at = 0
             return
+        self.force_sync = not report.get('error') and self.revision != revision
         self.revision = revision
         self.refresh_at = time.monotonic() + (15 if report.get('error') else 60)

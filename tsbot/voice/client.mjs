@@ -1,3 +1,4 @@
+import { uploadIcon } from '@honeybbq/teamspeak/file/classic'
 import { createInterface } from 'node:readline'
 import { Client, generateIdentity, parseIdentity, subscribeAllChannels } from '@honeybbq/teamspeak/client'
 
@@ -41,6 +42,8 @@ async function request({cmd, line, ids, cid, params}) {
     case 'channelcreate':
     case 'channeledit':
       return client.send({command: cmd, params: Object.entries(params), passwords: ['channel_password']})
+    case 'uploadIcon':
+      return String(await uploadIcon(client, Buffer.from(params.data, 'base64')))
     case 'subscribe':
       await subscribeAllChannels(client)
       return []

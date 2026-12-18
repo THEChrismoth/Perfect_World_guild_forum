@@ -64,6 +64,9 @@ class SiteApi:
         except ValueError:
             raise SiteApiError('Сайт вернул не JSON') from None
 
+    def classes(self, result=None):
+        return self._request('POST' if result else 'GET', 'classes/', result)
+
     def control(self):
         return self._request('GET', 'control/')
 

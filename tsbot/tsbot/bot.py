@@ -363,6 +363,8 @@ class Bot:
                     self.log('Связь с сайтом восстановлена')
                     api_error = None
                 self.tick(time.time(), state)
+                controller.classes.tick(self, controller.revision, controller.force_sync)
+                controller.force_sync = False
                 if self.config.get('protocol') == 'voice':
                     Path('/tmp/voice-online').touch()
             except SiteApiError as error:
