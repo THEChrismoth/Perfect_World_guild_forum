@@ -21,6 +21,7 @@ class UpdateTests(TestCase):
         mocks = patch.multiple(
             guild,
             ROOT=root,
+            ENV_FILE=root / '.env',
             DEPLOYED_REVISION=self.revision,
             head=Mock(return_value=self.new),
             latest_release=Mock(return_value='v2'),

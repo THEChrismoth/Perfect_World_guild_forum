@@ -32,7 +32,7 @@ class PushProvisioningTests(TestCase):
     def test_update_provisions_existing_release(self):
         self.env.write_bytes(b'DOMAIN=guild.example.org\n')
         guild.DEPLOYED_REVISION.write_bytes(b'abc\n')
-        with patch.multiple(
+        with patch.object(guild.sys.stdin, 'isatty', return_value=False), patch.multiple(
             guild,
             head=Mock(return_value='abc'),
             latest_release=Mock(return_value='v1'),
