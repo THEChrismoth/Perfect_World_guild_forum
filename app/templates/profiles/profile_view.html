@@ -19,6 +19,7 @@
                 <span class="pf-class"><img src="{{ profile.get_icon_url }}" alt="">{{ profile.get_player_class_display }}</span>
             {% endif %}
             {% if is_guild_member %}<span class="ui-badge ui-badge-success">{% ga_icon "shield" %}Член гильдии</span>{% endif %}
+            {% if is_party_leader %}<span class="ui-badge ui-badge-warning">{% ga_icon "star" %}Пати-лидер</span>{% endif %}
         </div>
     </div>
     {% if is_owner %}

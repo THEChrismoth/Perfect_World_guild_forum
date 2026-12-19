@@ -15,6 +15,7 @@ from django.contrib.auth.tokens import default_token_generator
 from core import captcha
 from core.mail import send_site_mail
 from core.models import SiteSettings
+from core.roles import GUILD_GROUP, PARTY_LEADER_GROUP, SYSTEM_GROUPS
 from .forms import GearSetForm, RegistrationForm, ProfileForm, UserForm
 
 logger = logging.getLogger(__name__)
@@ -139,15 +140,15 @@ def profile_view(request, username):
     profile = user.profile
     is_owner = request.user == user
 
-    # Проверяем, состоит ли пользователь в группе "Член гильдии".
-    is_guild_member = user.groups.filter(name='Член гильдии').exists()
+    roles = set(user.groups.filter(name__in=SYSTEM_GROUPS).values_list('name', flat=True))
 
     context = {
         'profile_user': user,
         'profile': profile,
         'is_owner': is_owner,
         'can_message': can_contact(request.user, user),
-        'is_guild_member': is_guild_member,
+        'is_guild_member': GUILD_GROUP in roles,
+        'is_party_leader': PARTY_LEADER_GROUP in roles,
         'gear_sets': profile.gear_sets(),
     }
     # Очки и их история открыты всем: в гильдии всё прозрачно.
