@@ -21,7 +21,7 @@ FROM base AS external
 RUN apk add --no-cache libstdc++ openssh-client-default openssh-client-common
 COPY --from=voice /usr/local/bin/node /usr/local/bin/node
 COPY --from=voice /voice /app/voice
-COPY voice/client.mjs /app/voice/
+COPY voice/client.mjs voice/resolver.mjs /app/voice/
 
 
 FROM base AS builtin

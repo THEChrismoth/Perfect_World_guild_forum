@@ -1,6 +1,7 @@
 import { uploadIcon } from '@honeybbq/teamspeak/file/classic'
 import { createInterface } from 'node:readline'
 import { Client, generateIdentity, parseIdentity, subscribeAllChannels } from '@honeybbq/teamspeak/client'
+import { createResolver } from './resolver.mjs'
 
 const input = createInterface({ input: process.stdin })
 const subscriptions = new Set()
@@ -13,6 +14,7 @@ async function start(cfg) {
   if (cfg.action === 'identity') return { identity: (await generateIdentity(10)).export() }
   const host = cfg.host.includes(':') ? '[' + cfg.host + ']' : cfg.host
   client = new Client(parseIdentity(cfg.identity), host + ':' + cfg.port, cfg.nickname, {
+    resolver: createResolver(),
     serverPassword: cfg.voice_password || undefined,
   })
   client.on('channelSubscribed', e => subscriptions.add(e.channelID))
