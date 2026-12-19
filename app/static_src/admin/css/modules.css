@@ -1,0 +1,157 @@
+/* Настройки разделов гильдии */
+.gm-panel {
+    max-width: 1060px;
+    container-type: inline-size;
+    color: var(--body-fg);
+}
+.gm-intro, .gm-actions {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    flex-wrap: wrap;
+}
+.gm-panel .gm-intro p, .gm-status {
+    flex: 1;
+    margin: 0;
+    line-height: 1.55;
+    color: var(--body-quiet-color);
+    font-size: 14px;
+}
+.gm-count {
+    display: inline-flex;
+    gap: 6px;
+    align-items: center;
+    padding: 7px 13px;
+    border-radius: 30px;
+    background: var(--ga-soft);
+    color: var(--link-fg);
+    font-size: 13px;
+}
+.gm-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 16px;
+    margin: 22px 0;
+}
+.gm-panel .gm-card {
+    display: grid;
+    grid-template-columns: 44px 1fr auto;
+    grid-template-rows: auto 1fr;
+    gap: 8px 14px;
+    align-items: center;
+    padding: 20px;
+    border: 1px solid var(--hairline-color);
+    border-radius: 16px;
+    box-shadow: var(--ga-card-shadow);
+    background: var(--ga-card-bg);
+    cursor: pointer;
+    color: var(--body-fg);
+    transition: border-color .16s, box-shadow .16s;
+}
+.gm-panel .gm-card:has(:checked) {
+    border-color: rgba(var(--ga-accent-rgb), .33);
+    background: linear-gradient(115deg, var(--ga-card-glow), transparent), var(--ga-card-bg);
+}
+.gm-panel .gm-card:hover { border-color: var(--ga-accent); }
+.gm-card:has(:focus-visible) { outline: 3px solid var(--ga-accent); outline-offset: 3px; }
+.gm-icon {
+    display: grid;
+    place-items: center;
+    width: 44px;
+    height: 44px;
+    border-radius: 13px;
+    background: var(--ga-hover);
+    color: var(--body-quiet-color);
+}
+.gm-icon .ga-icon { width: 23px; height: 23px; }
+.gm-card:has(:checked) .gm-icon { background: var(--ga-soft); color: var(--link-fg); }
+.gm-name { font-size: 17px; line-height: 1.3; }
+.gm-description {
+    grid-column: 2 / -1;
+    align-self: start;
+    color: var(--body-quiet-color);
+    line-height: 1.5;
+    font-size: 14px;
+}
+.gm-control { position: relative; display: grid; place-items: center; min-height: 44px; }
+.gm-control input[type=checkbox] {
+    position: absolute;
+    width: 100%;
+    height: 100%;
+    opacity: 0;
+    margin: 0;
+    cursor: pointer;
+}
+.gm-track {
+    pointer-events: none;
+    width: 44px;
+    height: 26px;
+    border-radius: 20px;
+    background: var(--body-quiet-color);
+}
+.gm-track::before {
+    content: "";
+    display: block;
+    width: 20px;
+    height: 20px;
+    margin: 3px;
+    background: white;
+    border-radius: 50%;
+    box-shadow: 0 1px 3px #0003;
+    transition: transform .16s;
+}
+.gm-control input:checked + .gm-track { background: var(--ga-accent); }
+.gm-control input:checked + .gm-track::before { transform: translateX(18px); }
+.gm-notes p {
+    display: none;
+    padding: 12px 16px;
+    line-height: 1.5;
+    background: rgba(var(--ga-warning-rgb), .1);
+    border-left: 3px solid var(--ga-warning);
+    border-radius: 6px;
+}
+.gm-panel:has(#id_auction:not(:checked)) .gm-auction,
+.gm-panel:has(#id_events:not(:checked)) .gm-events,
+.gm-panel:has(#id_skirmishes:not(:checked)) .gm-skirmishes { display: block; }
+.gm-actions {
+    position: sticky;
+    bottom: 12px;
+    z-index: 2;
+    background: var(--ga-card-bg);
+    padding: 14px 18px;
+    box-shadow: var(--ga-card-shadow);
+    border: 1px solid var(--hairline-color);
+    border-radius: 14px;
+}
+.gm-actions .gm-reset { background: none; border: none; color: var(--link-fg); cursor: pointer; }
+.gm-actions input.default { margin: 0; float: none; }
+.gm-actions input:disabled { opacity: .6; cursor: default; }
+@container (max-width: 720px) {
+    .gm-grid { grid-template-columns: 1fr; gap: 12px; margin: 16px 0; }
+    .gm-panel .gm-card { padding: 14px; gap: 8px 10px; }
+    .gm-description { grid-column: 1 / -1; }
+}
+@container (max-width: 480px) {
+    .gm-intro { align-items: start; flex-direction: column; }
+    .gm-actions { padding: 12px; gap: 10px; }
+    .gm-status { flex-basis: 100%; font-size: 13px; }
+    .gm-actions input.default { flex: 1; }
+    .gm-name { font-size: 15px; }
+}
+
+.gm-heading {
+    max-width: 1060px;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 10px 16px;
+    align-items: center;
+    justify-content: space-between;
+    margin-bottom: 14px;
+}
+#content .gm-heading h1 { margin: 0; font-size: 26px; }
+.gm-heading a { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; }
+.gm-heading .ga-icon { width: 16px; height: 16px; }
+.gm-card { scroll-margin-bottom: 130px; }
+@media (max-width: 480px) {
+    .gm-actions:has(input:disabled) { position: static; }
+}

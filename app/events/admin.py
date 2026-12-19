@@ -1,4 +1,5 @@
 from django import forms
+from core.modules import modules_for
 from django.contrib import admin, messages
 from django.core.exceptions import PermissionDenied, ValidationError
 from django.db.models import Count, Q
@@ -10,6 +11,7 @@ from django.utils.html import format_html
 
 from core.admin_mixins import NoRelatedPopupsMixin, related_hint
 from .forms import PartyRosterForm
+from .leaders import sync_leaders
 from .models import EventType, Event, Party, PartyMember, EventNotification, EventAttendance
 from .services import save_party_roster
 from .utils import send_event_notification
@@ -46,9 +48,10 @@ class EventTypeForm(forms.ModelForm):
         self.fields['points_present'].label = 'Очки за участие'
         self.fields['points_absent'].label = 'Штраф за пропуск'
         self.fields['min_presence_minutes'].label = 'Минут для зачёта'
-        self.fields['forum_subcategory'].help_text = related_hint(
-            'Раздел для обсуждения ивента.', 'admin:forum_subcategory_changelist', 'Разделы форума'
-        )
+        if 'forum_subcategory' in self.fields:
+            self.fields['forum_subcategory'].help_text = related_hint(
+                'Раздел для обсуждения ивента.', 'admin:forum_subcategory_changelist', 'Разделы форума'
+            )
 
     def clean(self):
         data = super().clean()
@@ -135,6 +138,16 @@ class EventTypeAdmin(EventsAdminMixin, NoRelatedPopupsMixin, admin.ModelAdmin):
         ),
     )
 
+    def get_fieldsets(self, request, obj=None):
+        sections = super().get_fieldsets(request, obj)
+        if modules_for(request).forum:
+            return sections
+        return [
+            (title, {**options, 'fields': tuple(
+                field for field in options['fields'] if field != 'forum_subcategory'
+            )}) for title, options in sections
+        ]
+
     def get_queryset(self, request):
         return (
             super().get_queryset(request)
@@ -155,6 +168,7 @@ class EventTypeAdmin(EventsAdminMixin, NoRelatedPopupsMixin, admin.ModelAdmin):
         queryset.filter(archived_at__isnull=True).update(
             is_active=False, archived_at=now, updated_at=now
         )
+        sync_leaders(using=queryset.db)
 
     def get_urls(self):
         return [
@@ -272,6 +286,7 @@ class PartyAdmin(EventsAdminMixin, NoRelatedPopupsMixin, admin.ModelAdmin):
                     form.cleaned_data['leader'],
                     form.cleaned_data['members'],
                     actor=request.user,
+                    version=form.cleaned_data['version'],
                 )
             except ValidationError as error:
                 form.add_error(None, error)

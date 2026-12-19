@@ -1,0 +1,49 @@
+.tc {
+    max-width: 1000px;
+    color: var(--body-fg);
+    overflow-wrap: anywhere;
+    container-type: inline-size;
+}
+.tc .tc-box {
+    background: var(--body-bg);
+    border: 1px solid var(--hairline-color);
+    padding: clamp(14px, 3cqw, 24px);
+    border-radius: 16px;
+    margin-bottom: 18px;
+}
+.tc header, .tc-actions, .tc-toggle, .tc-check {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    flex-wrap: wrap;
+}
+.tc header strong, .tc h2 { font-size: 18px; margin: 0; font-weight: 650; }
+.tc .tc-state { color: var(--error-fg); font-weight: 600; }
+.tc .online { color: var(--link-fg); }
+.tc-state::before { content: "●"; margin-right: 6px; }
+.tc p { color: var(--body-quiet-color); line-height: 1.55; margin: 10px 0; }
+.tc .tc-error { color: var(--error-fg); }
+.tc .tc-actions { margin-top: 18px; }
+.tc .tc-actions button, .tc .tc-toggle {
+    padding: 11px 14px;
+    border-radius: 10px;
+    background: var(--ga-soft, var(--darkened-bg));
+    color: var(--link-fg);
+    border: 1px solid transparent;
+    font-size: 14px;
+    cursor: pointer;
+}
+.tc .tc-actions button:hover, .tc .tc-toggle:has(:checked) { border-color: var(--link-fg); }
+.tc .tc-toggle { justify-content: space-between; font-weight: 600; }
+.tc .tc-grid { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 14px; margin-top: 16px; }
+.tc .tc-grid select { width: 100%; min-width: 0; max-width: 100%; margin-top: 6px; height: 40px; }
+.tc .tc-grid img { vertical-align: middle; }
+.tc input[type="checkbox"] { width: 18px; height: 18px; flex-shrink: 0; margin: 0; accent-color: var(--link-fg); }
+.tc .tc-list { max-height: 290px; overflow: auto; }
+.tc .tc-list label, .tc .tc-check { display: flex; flex-wrap: nowrap; gap: 10px; align-items: center; padding: 8px 0; cursor: pointer; }
+.tc details { margin: 12px 0 0; }
+.tc summary { color: var(--link-fg); font-weight: 600; cursor: pointer; }
+@container (max-width: 590px) {
+    .tc .tc-grid { grid-template-columns: minmax(0,1fr); }
+    .tc .tc-actions button { flex: 1 1 160px; }
+}

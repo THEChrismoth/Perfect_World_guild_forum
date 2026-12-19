@@ -120,9 +120,32 @@ services:
       - teamspeak
       - web
 
+  tsbot-external:
+    build:
+      context: ./tsbot
+      target: external
+    profiles: ["ts-external"]
+    restart: unless-stopped
+    environment:
+      TSBOT_API_TOKEN: ${TSBOT_API_TOKEN:-}
+      SITE_URL: http://web:8000
+      TS_EXTERNAL_CONFIG: /app/external.json
+    volumes:
+      - type: bind
+        source: ./secrets/${TS_CONFIG_FILE:-external.json}
+        target: /app/external.json
+        read_only: true
+        bind:
+          create_host_path: false
+    depends_on:
+      - web
+
   # Веб-сервер: HTTPS-сертификаты, статика и загруженные файлы, остальное — в web.
   caddy:
     image: caddy:2-alpine
+    # Изменение метки заставляет Compose применить новый Caddyfile при обновлении.
+    labels:
+      org.klaner.module-uploads: django
     restart: unless-stopped
     environment:
       DOMAIN: ${DOMAIN}

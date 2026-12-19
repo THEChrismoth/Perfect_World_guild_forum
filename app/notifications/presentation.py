@@ -3,6 +3,7 @@ from html import unescape
 from datetime import timedelta
 from django.utils.html import strip_tags
 from django.utils import timezone
+from core.modules import ModuleSettings, notification_module
 from events.models import EventNotification, EventAttendance
 
 
@@ -10,6 +11,7 @@ def prepare_notifications(notifications, user):
     """Загрузить данные ивентов и ответов пакетно для карточек уведомлений."""
     notifications = list(notifications)
     ids = {}
+    modules = None
     for item in notifications:
         # The stored HTML ends with a generated action link. Render that action
         # separately rather than including its label in the message preview.
@@ -21,6 +23,12 @@ def prepare_notifications(notifications, user):
         )
         message = re.sub(r'<br\s*/?>', '\n', message, flags=re.IGNORECASE)
         item.card_message = unescape(strip_tags(message)).strip()
+        module = notification_module(item.notification_type, item.link)
+        if module:
+            modules = modules or ModuleSettings.load()
+            if not getattr(modules, module):
+                item.link = None
+                continue
         match = re.fullmatch(r'/events/vote/(\d+)/', item.link or '')
         if match:
             ids[item.pk] = int(match[1])

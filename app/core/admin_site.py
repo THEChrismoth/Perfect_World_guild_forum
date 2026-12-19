@@ -87,7 +87,13 @@ class GuildAdminSite(admin.AdminSite):
         return handle_accent_post(request, reverse('admin:index'))
 
     def get_app_list(self, request, app_label=None):
-        app_list = super().get_app_list(request, app_label)
+        from .modules import MODULE_APPS, modules_for
+
+        modules = modules_for(request)
+        app_list = [
+            app for app in super().get_app_list(request, app_label)
+            if app['app_label'] not in MODULE_APPS or getattr(modules, app['app_label'])
+        ]
         for app in app_list:
             app['icon'] = APP_ICON.get(app['app_label'], 'folder')
             if app['app_label'] == 'events':

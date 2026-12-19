@@ -16,6 +16,7 @@ SNAPSHOT_FIELDS = {
         'end_date',
         'ended_at',
     ),
+    'core.modulesettings': ('forum', 'arena', 'skirmishes', 'events', 'auction', 'koslist'),
     'core.sitesettings': (
         'email_port',
         'email_security',

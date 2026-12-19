@@ -46,3 +46,13 @@ def find_channel(channels, path_text):
         if normalize(' / '.join(path)) == wanted:
             return cid
     return None
+
+
+def attendance_channels(channels, selected):
+    """Включить подканалы и прервать сбор при исчезновении выбранного канала."""
+    allowed = set(selected)
+    if not allowed or not allowed.issubset(c['cid'] for c in channels):
+        raise ConnectionError('Утрачена видимость каналов явки')
+    while children := {c['cid'] for c in channels if c['pid'] in allowed} - allowed:
+        allowed.update(children)
+    return allowed

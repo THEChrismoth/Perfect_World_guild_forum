@@ -70,15 +70,49 @@ class TeamSpeakSettings(models.Model):
 
     @property
     def bot_online(self):
-        return bool(self.bot_last_seen) and timezone.now() - self.bot_last_seen < BOT_ONLINE_TIMEOUT
+        return settings.TS_MODE != 'off' and bool(self.bot_last_seen) and timezone.now() - self.bot_last_seen < BOT_ONLINE_TIMEOUT
 
     def display_address(self, request=None):
+        if settings.TS_MODE == 'external':
+            return settings.TS_VOICE_ADDRESS
         if self.server_address:
             return self.server_address
         if request is not None:
             return request.get_host().split(':')[0]
         hosts = [h for h in settings.ALLOWED_HOSTS if h not in ('*', 'web')]
         return hosts[0] if hosts else ''
+
+
+class BotControl(models.Model):
+    """Хранить настройки, подтверждённое состояние и диагностику отдельного TS3."""
+
+    server_key = models.CharField(max_length=64, primary_key=True)
+    options = models.JSONField(default=dict)
+    applied = models.JSONField(default=dict)
+    report = models.JSONField(default=dict)
+    revision = models.PositiveBigIntegerField(default=0)
+    received = models.PositiveBigIntegerField(default=0)
+    action = models.CharField(max_length=32, blank=True)
+    checked_at = models.DateTimeField(null=True)
+    class_groups = models.JSONField(default=dict)
+    assignments = models.JSONField(default=dict)
+    sync_status = models.JSONField(default=dict)
+
+    class Meta:
+        verbose_name = 'Настройки бота'
+        verbose_name_plural = 'Настройки бота'
+
+    @classmethod
+    def current(cls):
+        return cls.objects.get_or_create(server_key=settings.TS_SERVER_KEY)[0]
+
+    @classmethod
+    def features(cls):
+        """Получить применённые флаги с учётом исходных настроек установки."""
+        if settings.TS_MODE == 'off':
+            return dict(manage=False, rooms=False, attendance=False)
+        active = cls.objects.filter(pk=settings.TS_SERVER_KEY).values_list('applied', flat=True).first()
+        return dict(manage=settings.TS_MANAGE, rooms=settings.TS_ROOMS, attendance=True) | (active or {})
 
 
 class TsLink(models.Model):
@@ -124,6 +158,18 @@ class TsTask(models.Model):
         ('create_room', 'Создать комнату'),
         ('delete_room', 'Удалить комнату'),
         ('install_license', 'Установить лицензию'),
+        ('create_class', 'Создание группы класса'),
+        ('guild_icon', 'Обновление иконки гильдии'),
+        ('class_icon', 'Загрузка иконки класса'),
+        ('grant_class', 'Выдача группы класса'),
+        ('revoke_class', 'Снятие группы класса'),
+        ('sync', 'Синхронизация групп'),
+        ('save', 'Применение настроек'),
+        ('reconnect', 'Переподключение бота'),
+        ('refresh', 'Обновление каналов'),
+        ('subscribe', 'Проверка подписок'),
+        ('check', 'Проверка подключения'),
+        ('rights', 'Проверка прав'),
     ]
     STATUS_CHOICES = [
         ('pending', 'В очереди'),
@@ -132,6 +178,7 @@ class TsTask(models.Model):
         ('failed', 'Ошибка'),
     ]
 
+    server_key = models.CharField(max_length=64, default='builtin', editable=False)
     type = models.CharField('Задача', max_length=20, choices=TYPE_CHOICES)
     payload = models.JSONField('Параметры', default=dict)
     status = models.CharField('Статус', max_length=10, choices=STATUS_CHOICES, default='pending')
@@ -159,7 +206,25 @@ class TsTask(models.Model):
 
     @classmethod
     def enqueue(cls, task_type, user=None, **payload):
-        return cls.objects.create(type=task_type, payload=payload, user=user)
+        if task_type not in cls.allowed_types():
+            return None
+        return cls.objects.create(
+            type=task_type, payload=payload, user=user, server_key=settings.TS_SERVER_KEY
+        )
+
+    @classmethod
+    def allowed_types(cls):
+        if settings.TS_MODE == 'off':
+            return set()
+        features = BotControl.features()
+        types = {'verify_link'}
+        if settings.TS_MODE == 'builtin':
+            types.add('install_license')
+        if features['manage']:
+            types.update({'grant_guild', 'revoke_guild'})
+        if features['rooms']:
+            types.update({'create_room', 'delete_room'})
+        return types
 
 
 class TsRoom(models.Model):
@@ -179,6 +244,7 @@ class TsRoom(models.Model):
         verbose_name='Владелец',
     )
     name = models.CharField('Название', max_length=40)
+    server_key = models.CharField(max_length=64, default='builtin', editable=False)
     channel_id = models.PositiveIntegerField('ID канала', null=True, blank=True)
     status = models.CharField('Статус', max_length=10, choices=STATUS_CHOICES, default='creating')
     error = models.TextField('Ошибка', blank=True)

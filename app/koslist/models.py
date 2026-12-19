@@ -1,6 +1,6 @@
 from django.db import models
 
-from profiles.models import class_icon_url
+from profiles.models import Profile, class_icon_url
 
 
 class Guild(models.Model):
@@ -17,25 +17,7 @@ class Guild(models.Model):
 
 
 class Player(models.Model):
-    CLASS_CHOICES = [
-        ('var', 'Воин'),
-        ('mag', 'Маг'),
-        ('luk', 'Лучник'),
-        ('zhrec', 'Жрец'),
-        ('obor', 'Оборотень'),
-        ('dru', 'Друид'),
-        ('sin', 'Син'),
-        ('sham', 'Шаман'),
-        ('mist', 'Мистик'),
-        ('strazh', 'Страж'),
-        ('pal', 'Паладин'),
-        ('strel', 'Стрелок'),
-        ('priz', 'Призрак'),
-        ('zhnec', 'Жнец'),
-        ('makaka', 'Странник'),
-        ('bard', 'Бард'),
-        ('dk', 'Дух крови'),
-    ]
+    CLASS_CHOICES = Profile.CLASS_CHOICES
 
     name = models.CharField('Ник персонажа', max_length=20)
     player_class = models.CharField('Класс персонажа', max_length=20, choices=CLASS_CHOICES)

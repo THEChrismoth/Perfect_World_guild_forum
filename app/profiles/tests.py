@@ -316,6 +316,24 @@ class ProfilePageTests(TestCase):
         self.owner.gear_sets.filter(kind='pa').update(hp=31000)
         self.guest = User.objects.create_user('guest', password='pass')
 
+    def test_leader_badge_follows_profile_owner_assignment(self):
+        from django.contrib.auth.models import Group
+        from core.roles import GUILD_GROUP
+        from events.models import EventType
+        from events.services import save_party_roster
+
+        self.owner.groups.add(Group.objects.get(name=GUILD_GROUP))
+        party = EventType.objects.create(name='Рейд').roster.parties.first()
+        save_party_roster(party, self.owner, [])
+        url = reverse('profile_view', args=[self.owner.username])
+        for viewer in (self.owner, self.guest):
+            self.client.force_login(viewer)
+            response = self.client.get(url)
+            self.assertContains(response, 'Член гильдии')
+            self.assertContains(response, 'Пати-лидер')
+        save_party_roster(party, None, [])
+        self.assertNotContains(self.client.get(url), 'Пати-лидер')
+
     def test_points_and_edit_only_for_owner(self):
         url = reverse('profile_view', args=['owner'])
         self.client.force_login(self.owner)

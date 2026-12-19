@@ -35,6 +35,7 @@ CLASS_ICONS = {
     'makaka': 'class_icon/mk.png',
     'bard': 'class_icon/bard.png',
     'dk': 'class_icon/dk.png',
+    'guard': 'class_icon/guard.png',
 }
 
 
@@ -66,6 +67,7 @@ class Profile(models.Model):
         ('makaka', 'Странник'),
         ('bard', 'Бард'),
         ('dk', 'Дух крови'),
+        ('guard', 'Гвардеец'),
     ]
 
     user = models.OneToOneField(User, on_delete=models.CASCADE, related_name='profile')

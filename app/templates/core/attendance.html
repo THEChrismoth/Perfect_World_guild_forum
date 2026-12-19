@@ -9,7 +9,7 @@
 <header class="ui-page-head">
     <div>
         <h1 class="ui-page-title">Статистика</h1>
-        <p class="ui-page-sub">{% if guild_visible %}Посещения участников гильдии{% else %}Ваши посещения{% endif %} на ивентах и подтверждённых замесах.</p>
+        <p class="ui-page-sub">{% if guild_visible %}Посещения участников гильдии{% else %}Ваши посещения{% endif %} {% if modules.events and modules.skirmishes %}на ивентах и подтверждённых замесах{% elif modules.events %}на ивентах{% elif modules.skirmishes %}на подтверждённых замесах{% endif %}.</p>
     </div>
 </header>
 
@@ -66,7 +66,7 @@
 <section class="ui-card ui-empty">
     <span class="ui-empty-icon">{% ga_icon 'activity' %}</span>
     <h2 class="ui-empty-title">За этот период ещё нет итогов</h2>
-    <p class="ui-empty-text">Здесь появится явка после подведения итогов ивента или подтверждения замеса.</p>
+    <p class="ui-empty-text">{% if modules.events or modules.skirmishes %}Здесь появится явка после подведения итогов сборов.{% else %}Учёт посещений отключён в настройках сайта.{% endif %}</p>
 </section>
 {% endif %}
 {% endblock %}

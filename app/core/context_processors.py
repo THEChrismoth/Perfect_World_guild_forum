@@ -1,3 +1,4 @@
+from .modules import modules_for
 from .accents import accent_menu
 from .models import SiteSettings
 
@@ -7,7 +8,7 @@ def site_settings(request):
     menu = accent_menu(request.user, settings.accent_color)
     # Цвет оформления: свой из профиля или цвет гильдии (атрибут data-accent на <html>);
     # accent_menu — кружки выбора цвета в меню профиля.
-    return {'site_settings': settings, 'site_accent': menu['accent'], 'accent_menu': menu}
+    return {'modules': modules_for(request), 'site_settings': settings, 'site_accent': menu['accent'], 'accent_menu': menu}
 
 
 def site_nav(request):

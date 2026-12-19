@@ -13,8 +13,10 @@
         </section>
         <section class="ui-card"><h2 class="ui-card-title">Профиль персонажа</h2><div class="hd-person"><span class="hd-person-avatar">{% if profile.avatar %}<img src="{{ profile.avatar.url }}" alt="">{% else %}{{ user.username|first|upper }}{% endif %}</span><div><strong>{{ user.username }}</strong><p class="hd-muted">{{ profile.get_player_class_display|default:'Класс ещё не выбран' }}</p></div></div><a class="ui-btn ui-btn-secondary" href="{% url 'profile_edit' %}">Редактировать профиль</a></section>
     </div>
+    {% if modules.forum %}
     <section class="ui-card hd-discussions"><div class="ui-card-head"><h2 class="ui-card-title">Последние обсуждения</h2><a class="ui-card-link" href="{% url 'index' %}">Форум →</a></div>
         {% for topic in topics %}<a class="hd-topic" href="{% url 'topic_detail' topic.slug %}"><span class="hd-topic-icon">{% ga_icon 'message' %}</span><div class="hd-topic-copy"><strong>{{ topic.title }}</strong><p>{{ topic.subcategory.title }} · {{ topic.author.username }} · {{ topic.last_activity|date:'d.m H:i' }}</p></div><span class="hd-replies" title="Сообщений">{{ topic.posts_total }}</span></a>{% empty %}<div class="hd-empty"><h3>Здесь будут новости общения</h3><p>Новые темы из доступных вам разделов появятся на главной.</p><a class="ui-btn ui-btn-secondary" href="{% url 'index' %}">Перейти на форум</a></div>{% endfor %}
     </section>
+    {% endif %}
 </div>
 {% endblock %}

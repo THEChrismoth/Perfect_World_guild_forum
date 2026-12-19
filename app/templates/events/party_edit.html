@@ -2,9 +2,57 @@
 {% load static %}
 {% block events_content %}
 <div class="ev-editor"><nav class="ev-crumbs" aria-label="Путь"><a href="{{ event_type.get_absolute_url }}">{{ event_type.name }}</a><span>/ Отряд {{ party.number }}</span></nav><header class="ui-page-head"><div><h1 class="ui-page-title">Редактировать отряд {{ party.number }}</h1><p class="ui-page-sub">Постоянный состав · {{ event_type.party_size }} мест с учётом лидера.</p></div></header>
-<form method="post" class="ui-card ui-form">{% csrf_token %}{{ form.non_field_errors }}
-<div class="ui-field">{{ form.leader.label_tag }}{{ form.leader }}{{ form.leader.errors }}</div>
-<div class="ui-field"><label for="player-search">Участники</label><input class="ui-input" id="player-search" type="search" placeholder="Найти игрока по нику" aria-controls="player-options" data-player-search><div class="ev-player-options" id="player-options">{% for option in form.members %}<label class="ev-player-choice" data-player-option>{{ option.tag }}<span>{{ option.choice_label }}</span></label>{% endfor %}</div>{{ form.members.errors }}<p class="ev-muted">Лидер выбирается отдельно. Один игрок может находиться только в одном отряде этого типа ивента.</p></div>
-<div class="ui-page-actions"><button class="ui-btn ui-btn-primary" type="submit">Сохранить отряд</button><a class="ui-btn ui-btn-secondary" href="{{ event_type.get_absolute_url }}">Отмена</a></div>
-</form></div><script src="{% static 'events/js/roster.js' %}" defer></script>
+{% include 'events/includes/roster_dates.html' %}
+<form method="post" class="ui-card ui-form" data-roster data-size="{{ event_type.party_size }}">
+    {% csrf_token %}{{ form.version }}{{ form.version.errors }}{{ form.non_field_errors }}
+    {% if form.errors %}<a class="ui-card-link" href="{{ request.get_full_path }}">Открыть актуальный состав</a>{% endif %}
+    {% if officer %}
+    <div class="ui-field">{{ form.leader.label_tag }}{{ form.leader }}{{ form.leader.errors }}</div>
+    {% else %}
+    <div class="ev-response-bar"><span class="ui-badge ev-leader">Пати-лидер</span>
+        <strong data-leader>{{ request.user.username }}</strong>
+        {% if selected_date %}<small data-answer="{{ request.user.pk }}"></small>{% endif %}
+    </div>
+    {% endif %}
+    <div class="ui-field">
+        <div class="ev-capacity"><label for="player-search">Участники</label><strong data-filled></strong></div>
+        <div class="ev-response-bar">
+            <input class="ui-input" id="player-search" type="search" placeholder="Ник или класс" aria-controls="player-options">
+            {% if selected_date %}
+            <select class="ui-input" id="answer-filter" aria-label="Фильтр ответов">
+                <option value="">Все ответы</option><option value="yes">Приду</option>
+                <option value="no">Не приду</option><option value="maybe">Не знаю</option>
+                <option value="none">Не ответил</option>
+            </select>
+            <select class="ui-input" id="answer-sort" aria-label="Порядок свободных игроков">
+                <option value="status">Сначала те, кто придёт</option>
+                <option value="name">По нику</option>
+            </select>
+            {% endif %}
+        </div>
+        {{ form.members.errors }}
+        {% if not officer %}<p hidden role="alert" data-unavailable>Выбранный игрок больше недоступен. Проверьте состав перед сохранением.</p>{% endif %}
+        <div class="ev-player-options" id="player-options">
+            {% for option in form.members %}
+            {% with profile=option.data.value.instance.profile %}
+            <label class="ev-player-choice" data-player-option>
+                {{ option.tag }}
+                {% if profile.get_icon_url %}<img width="24" height="24" src="{{ profile.get_icon_url }}" alt="">{% endif %}
+                <span class="ev-member-copy"><strong>{{ option.choice_label }}</strong>
+                    <small class="ev-muted">{{ profile.get_player_class_display|default:"" }}</small>
+                    {% if selected_date %}<small data-answer="{{ option.data.value }}"></small>{% endif %}
+                </span>
+            </label>
+            {% endwith %}
+            {% endfor %}
+            <p hidden data-empty class="ev-muted">Подходящих игроков нет.</p>
+        </div>
+        <p class="ev-muted">Показаны свободные игроки и участники этого отряда. Фильтры сохраняют выбор.</p>
+    </div>
+    <div class="ui-page-actions">
+        <button class="ui-btn ui-btn-primary" type="submit">Сохранить отряд</button>
+        <a class="ui-btn ui-btn-secondary" data-edit-party href="{{ event_type.get_absolute_url }}">Отмена</a>
+    </div>
+</form></div>
+<script src="{% static 'events/js/roster.js' %}" defer></script>
 {% endblock %}

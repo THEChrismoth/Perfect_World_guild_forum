@@ -1,3 +1,4 @@
+from django.conf import settings
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
 from django.http import Http404
@@ -7,7 +8,7 @@ from django.views.decorators.http import require_POST
 
 from profiles.forms import TS3_UID_RE
 from reception.views import check_guild_member
-from .models import TeamSpeakSettings, TsLink, TsRoom, TsTask
+from .models import BotControl, TeamSpeakSettings, TsLink, TsRoom, TsTask
 from .tasks import confirm_link, request_link
 
 ROOM_NAME_MAX = 40
@@ -17,21 +18,35 @@ def card_context(request, profile_user):
     """Подготовить блок TeamSpeak профиля для показа его владельцу."""
     ts_settings = TeamSpeakSettings.load()
     link = TsLink.objects.filter(user=profile_user).first()
-    last_verify = TsTask.objects.filter(user=profile_user, type='verify_link').first()
-    rooms = list(TsRoom.objects.filter(owner=profile_user))
+    access_task = None
+    features = BotControl.features()
+    if features['manage'] and link and link.verified:
+        tasks = TsTask.objects.filter(
+            server_key=settings.TS_SERVER_KEY, user=profile_user, payload__uid=link.uid,
+            type__in=('grant_guild', 'revoke_guild'),
+        )
+        if link.verified_at:
+            tasks = tasks.filter(created_at__gte=link.verified_at)
+        access_task = tasks.order_by('-created_at', '-pk').first()
+    last_verify = TsTask.objects.filter(server_key=settings.TS_SERVER_KEY, user=profile_user, type='verify_link').first()
+    rooms = list(TsRoom.objects.filter(owner=profile_user, server_key=settings.TS_SERVER_KEY))
     active_rooms = [room for room in rooms if room.status in ('creating', 'active', 'deleting')]
     return {
-        'ts_enabled': ts_settings.bot_last_seen is not None,
+        'ts_allow_rooms': features['rooms'],
+        'ts_manage': features['manage'],
+        'ts_external': settings.TS_MODE == 'external',
+        'ts_enabled': settings.TS_MODE != 'off' and ts_settings.bot_last_seen is not None,
         'ts_bot_online': ts_settings.bot_online,
         'ts_address': ts_settings.display_address(request),
         'ts_is_guild_member': check_guild_member(profile_user),
         'ts_uid': (profile_user.profile.ts3_id or '').strip(),
         'ts_link': link,
+        'ts_access_task': access_task,
         'ts_verify_error': last_verify.error
         if last_verify and last_verify.status == 'failed' and link and not link.verified
         else '',
         'ts_rooms': rooms,
-        'ts_can_create_room': bool(link and link.verified)
+        'ts_can_create_room': features['rooms'] and bool(link and link.verified)
         and len(active_rooms) < ts_settings.rooms_per_member,
         'ts_room_limit': ts_settings.rooms_per_member,
     }
@@ -83,11 +98,15 @@ def request_access(request):
 
 @login_required
 def confirm(request, token):
+    if settings.TS_MODE == 'off':
+        raise Http404
     try:
         confirmed = confirm_link(request.user, token)
     except TsLink.DoesNotExist:
         raise Http404('Ссылка не найдена или принадлежит другому аккаунту') from None
-    if confirmed:
+    if confirmed and not BotControl.features()['manage']:
+        messages.success(request, 'TS3 ID подтверждён для учёта явки.')
+    elif confirmed:
         messages.success(
             request,
             'TS3 ID подтверждён. Боту отправлен запрос на доступ к комнатам гильдии.',
@@ -100,6 +119,8 @@ def confirm(request, token):
 @login_required
 @require_POST
 def room_create(request):
+    if not BotControl.features()['rooms']:
+        raise Http404
     context = card_context(request, request.user)
     name = ' '.join((request.POST.get('name') or '').split())[:ROOM_NAME_MAX]
     if not context['ts_is_guild_member'] or not (
@@ -111,7 +132,7 @@ def room_create(request):
     elif not name:
         messages.error(request, 'Укажите название комнаты')
     else:
-        room = TsRoom.objects.create(owner=request.user, name=name)
+        room = TsRoom.objects.create(owner=request.user, name=name, server_key=settings.TS_SERVER_KEY)
         TsTask.enqueue(
             'create_room',
             user=request.user,
@@ -128,7 +149,11 @@ def room_create(request):
 @login_required
 @require_POST
 def room_delete(request, room_id):
-    room = get_object_or_404(TsRoom, pk=room_id, owner=request.user)
+    if not BotControl.features()['rooms']:
+        raise Http404
+    room = get_object_or_404(
+        TsRoom, pk=room_id, owner=request.user, server_key=settings.TS_SERVER_KEY
+    )
     if room.status == 'failed' or not room.channel_id:
         room.delete()
     else:

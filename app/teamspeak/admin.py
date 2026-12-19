@@ -1,12 +1,14 @@
 from django import forms
+from django.conf import settings
 from django.contrib import admin, messages
 from django.shortcuts import redirect
 from django.urls import reverse
 from django.utils import timezone
 from django.utils.html import format_html
 
-from .models import EventPresence, TeamSpeakSettings, TsLink, TsRoom, TsTask
+from .models import BotControl, EventPresence, TeamSpeakSettings, TsLink, TsRoom, TsTask
 from .tasks import revoke_link
+from .panel import panel
 
 MAX_LICENSE_SIZE = 64 * 1024
 
@@ -36,6 +38,8 @@ class TeamSpeakSettingsForm(forms.ModelForm):
 
     def clean_license_upload(self):
         upload = self.cleaned_data.get('license_upload')
+        if upload and settings.TS_MODE != 'builtin':
+            raise forms.ValidationError('Лицензия доступна только для встроенного сервера')
         if upload and upload.size > MAX_LICENSE_SIZE:
             raise forms.ValidationError(
                 'Слишком большой файл — лицензия TeamSpeak весит несколько килобайт'
@@ -115,42 +119,6 @@ class TeamSpeakSettingsAdmin(SuperuserOnlyMixin, admin.ModelAdmin):
             )
 
 
-@admin.register(TsTask)
-class TsTaskAdmin(SuperuserOnlyMixin, admin.ModelAdmin):
-    list_display = ('created_at', 'type', 'status_display', 'user', 'error_short')
-    list_filter = ('status', 'type')
-    readonly_fields = (
-        'type',
-        'status',
-        'user',
-        'payload',
-        'result',
-        'error',
-        'created_at',
-        'started_at',
-        'finished_at',
-    )
-
-    def has_add_permission(self, request):
-        return False
-
-    def has_change_permission(self, request, obj=None):
-        return False
-
-    @admin.display(description='Статус', ordering='status')
-    def status_display(self, obj):
-        colors = {'done': '#16a34a', 'failed': '#dc2626', 'running': '#0ea5e9'}
-        return format_html(
-            '<strong style="color:{}">{}</strong>',
-            colors.get(obj.status, '#64748b'),
-            obj.get_status_display(),
-        )
-
-    @admin.display(description='Ошибка')
-    def error_short(self, obj):
-        return (obj.error[:80] + '…') if len(obj.error) > 80 else obj.error
-
-
 @admin.register(TsLink)
 class TsLinkAdmin(SuperuserOnlyMixin, admin.ModelAdmin):
     list_display = ('user', 'uid', 'status', 'requested_at', 'verified_at')
@@ -190,6 +158,12 @@ class TsLinkAdmin(SuperuserOnlyMixin, admin.ModelAdmin):
 
 @admin.register(TsRoom)
 class TsRoomAdmin(SuperuserOnlyMixin, admin.ModelAdmin):
+    def get_queryset(self, request):
+        rooms = super().get_queryset(request)
+        if not BotControl.features()['rooms']:
+            return rooms.none()
+        return rooms.filter(server_key=settings.TS_SERVER_KEY)
+
     list_display = ('name', 'owner', 'status', 'channel_id', 'created_at')
     list_filter = ('status',)
     search_fields = ('name', 'owner__username')
@@ -245,3 +219,21 @@ class EventPresenceAdmin(SuperuserOnlyMixin, admin.ModelAdmin):
 
     def has_add_permission(self, request):
         return False
+
+
+@admin.register(BotControl)
+class BotControlAdmin(SuperuserOnlyMixin, admin.ModelAdmin):
+    def has_add_permission(self, request):
+        return False
+
+    def has_delete_permission(self, request, obj=None):
+        return False
+
+    def get_urls(self):
+        from django.urls import path
+
+        return [path('', self.admin_site.admin_view(self.changelist_view),
+                     name='teamspeak_botcontrol_changelist')]
+
+    def changelist_view(self, request, extra_context=None):
+        return panel(self, request)

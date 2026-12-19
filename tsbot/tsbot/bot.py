@@ -7,7 +7,7 @@ from pathlib import Path
 from .query import QueryError
 from .setup import guild_channel_perms
 from .site_api import SiteApiError
-from .tree import channel_paths, find_channel
+from .tree import attendance_channels, channel_paths, find_channel
 
 POLL_INTERVAL = 3  # Как часто спрашивать сайт о задачах, секунд
 PRESENCE_INTERVAL = 60  # Как часто отправлять присутствие в каналах во время ивента
@@ -36,6 +36,12 @@ class Bot:
         self.last_presence = 0
         self.presence_key = None
         self.last_keepalive = time.time()
+        self.defaults = dict(config)
+        self.default_guild = dict(guild)
+        self.set_handlers()
+
+    def set_handlers(self):
+        config = self.config
         self.handlers = {
             'verify_link': self.verify_link,
             'grant_guild': self.grant_guild,
@@ -44,6 +50,16 @@ class Bot:
             'delete_room': self.delete_room,
             'install_license': self.install_license,
         }
+
+        if 'server_uid' in self.defaults:
+            self.handlers.pop('install_license')
+        if 'manage' in config:
+            if not config['manage']:
+                self.handlers.pop('grant_guild')
+                self.handlers.pop('revoke_guild')
+            if not config.get('rooms', config['manage']):
+                self.handlers.pop('create_room')
+                self.handlers.pop('delete_room')
 
     # ----- служебное -----
 
@@ -78,7 +94,16 @@ class Bot:
             raise
 
     def online_clients(self):
-        return [c for c in self.query.command('clientlist', '-uid') if c.get('client_type') == '0']
+        if self.config.get('protocol') in ('client', 'voice'):
+            return self.query.online_clients()
+        clients = self.query.command('clientlist', '-uid')
+        if self.config.get('protocol') == 'web':
+            info = self.query.command('whoami')[0]
+            if info.get('virtualserver_unique_identifier') != self.config['server_uid']:
+                raise ConnectionError('Изменился сервер WebQuery')
+            if any('client_type' not in c or not c.get('client_unique_identifier') for c in clients):
+                raise ConnectionError('Неполный ответ WebQuery на clientlist')
+        return [c for c in clients if c.get('client_type') == '0']
 
     # ----- задачи -----
 
@@ -96,7 +121,11 @@ class Bot:
             f'откройте ссылку, войдя на сайт: [URL]{payload["url"]}[/URL]'
         )
         for client in clients:
+            if self.config.get('protocol') in ('client', 'voice'):
+                self.query.check_server()
             self.query.command('sendtextmessage', targetmode=1, target=client['clid'], msg=message)
+            if 'server_uid' in self.config:
+                continue
             # Тычок привлекает внимание: личное сообщение легко не заметить.
             self.query.command(
                 'clientpoke',
@@ -108,6 +137,9 @@ class Bot:
     def grant_guild(self, payload):
         group_id = self.guild_group_id()
         db_id = self.client_db_id(payload['uid'])
+        if self.config.get('protocol') in ('client', 'voice'):
+            self.query.set_membership(group_id, db_id, True)
+            return {'cldbid': db_id}
         try:
             self.query.command('servergroupaddclient', sgid=group_id, cldbid=db_id)
         except QueryError as error:
@@ -120,7 +152,12 @@ class Bot:
         try:
             db_id = self.client_db_id(payload['uid'])
         except TaskError:
+            if self.config.get('protocol') in ('client', 'voice'):
+                raise
             return {}  # Клиента нет в базе TeamSpeak.
+        if self.config.get('protocol') in ('client', 'voice'):
+            self.query.set_membership(group_id, db_id, False)
+            return {}
         groups = self.query.list('servergroupsbyclientid', cldbid=db_id)
         if any(group['sgid'] == group_id for group in groups):
             self.query.command('servergroupdelclient', sgid=group_id, cldbid=db_id)
@@ -129,25 +166,27 @@ class Bot:
     def create_room(self, payload):
         channels = self.query.command('channellist')
         parent_path = self.config.get('rooms_parent', 'Гильдия / Комнаты членов гильдии')
-        parent = find_channel(channels, parent_path)
-        if parent is None:
+        parent = self.config.get('parent') or find_channel(channels, parent_path)
+        if not any(c['cid'] == parent for c in channels):
             raise TaskError(f'На сервере нет раздела «{parent_path}»')
         name = payload['name']
         if any(c['pid'] == parent and c['channel_name'] == name for c in channels):
             raise TaskError(f'Комната «{name}» уже есть — выберите другое название')
 
+        client = self.config.get('protocol') in ('client', 'voice')
+        permissions = guild_channel_perms(self.config['guild_power'])
         try:
-            cid = self.query.command(
-                'channelcreate', channel_name=name, cpid=parent, channel_flag_permanent=1
-            )[0]['cid']
+            if client:
+                cid = self.query.create_private(parent, name, permissions)
+            else:
+                cid = self.query.command(
+                    'channelcreate', channel_name=name, cpid=parent, channel_flag_permanent=1
+                )[0]['cid']
+                self.query.command('channeladdperm', cid=cid, items=permissions)
         except QueryError as error:
             if error.error_id == ERR_NAME_IN_USE:
                 raise TaskError(f'Комната «{name}» уже есть — выберите другое название') from None
             raise
-        # Комната внутри раздела гильдии — тоже только для гильдии.
-        self.query.command(
-            'channeladdperm', cid=cid, items=guild_channel_perms(self.config['guild_power'])
-        )
 
         result = {'cid': int(cid), 'owner_admin': False}
         try:
@@ -162,14 +201,30 @@ class Bot:
             )
             if admin_group:
                 self.query.command('setclientchannelgroup', cgid=admin_group, cid=cid, cldbid=db_id)
+                if client:
+                    self.query.wait_for(lambda: any(
+                        g.get('cgid') == admin_group and g.get('cldbid') == db_id and g.get('cid') == cid
+                        for g in self.query.command('channelgroupclientlist', cid=cid)
+                    ), 'назначение владельца')
                 result['owner_admin'] = True
-        except TaskError:
-            pass  # Владелец ещё не заходил — комната создана, админом его можно сделать позже
+        except (TaskError, QueryError) as error:
+            if isinstance(error, QueryError) and not client:
+                raise
+            self.log(f'Комната {cid} создана без подтверждения прав владельца: {error}')
         return result
 
     def delete_room(self, payload):
+        if 'parent' in self.config:
+            channel = self.query.command('channelinfo', cid=payload['cid'])[0]
+            if channel['pid'] != self.config['parent']:
+                raise TaskError('Канал вне раздела личных комнат')
         try:
-            self.query.command('channeldelete', cid=payload['cid'], force=1)
+            client = self.config.get('protocol') in ('client', 'voice')
+            self.query.command('channeldelete', cid=payload['cid'], force=0 if client else 1)
+            if client:
+                self.query.wait_for(lambda: all(
+                    c['cid'] != str(payload['cid']) for c in self.query.command('channellist')
+                ), 'удаление комнаты')
         except QueryError as error:
             if error.error_id != ERR_INVALID_CHANNEL:
                 raise
@@ -247,14 +302,20 @@ class Bot:
     # ----- присутствие -----
 
     def presence_snapshot(self):
-        paths = channel_paths(self.query.command('channellist'))
+        channels = self.query.command('channellist')
+        paths = channel_paths(channels)
+        allowed = set(paths)
+        if self.config.get('channels') and ('server_uid' in self.config or 'manage' in self.config):
+            allowed = attendance_channels(channels, self.config['channels'])
+            if self.config.get('protocol') in ('client', 'voice'):
+                self.query.check_subscriptions(allowed)
         return [
             {
                 'uid': c['client_unique_identifier'],
                 'path': paths.get(c['cid'], []),
                 'nickname': c.get('client_nickname', ''),
             }
-            for c in self.online_clients()
+            for c in self.online_clients() if c['cid'] in allowed
         ]
 
     # ----- цикл -----
@@ -281,21 +342,41 @@ class Bot:
             self.last_keepalive = now
 
     def run_forever(self):
+        from .control import Controller
+
+        controller = Controller(self)
         api_error = None
         while True:
             try:
                 self.ensure_connected()
+                if self.config.get('protocol') == 'voice':
+                    self.query.check_server()
+                controller.poll()
+                if controller.blocked:
+                    time.sleep(POLL_INTERVAL)
+                    continue
                 state = self.api.state()
+                if 'server_uid' in self.config and not getattr(self, 'ready', False):
+                    Path('/tmp/connected').touch()
+                    self.ready = True
                 if api_error:
                     self.log('Связь с сайтом восстановлена')
                     api_error = None
                 self.tick(time.time(), state)
+                controller.classes.tick(self, controller.revision, controller.force_sync)
+                controller.force_sync = False
+                if self.config.get('protocol') == 'voice':
+                    Path('/tmp/voice-online').touch()
             except SiteApiError as error:
                 if str(error) != api_error:
                     self.log(f'Нет связи с сайтом: {error}')
                     api_error = str(error)
             except (ConnectionError, OSError, QueryError) as error:
                 self.log(f'Потеряно соединение с TeamSpeak ({error}) — переподключаюсь')
+                if self.query is not None:
+                    self.query.close()
                 self.query = None
+                controller.active = None
+                controller.refresh_at = 0
                 time.sleep(5)
             time.sleep(POLL_INTERVAL)

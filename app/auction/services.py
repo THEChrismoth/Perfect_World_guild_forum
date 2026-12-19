@@ -1,6 +1,7 @@
 from django.urls import reverse
 from django.utils import timezone
 
+from core.models import ModuleSettings
 from journals.errors import record_issue
 from journals.models import ErrorEntry
 from notifications.models import Notification
@@ -23,6 +24,8 @@ def finish_expired_lots(now=None):
     Returns:
         Пара из количества завершённых лотов и лотов с проблемой оплаты.
     """
+    if not ModuleSettings.load().auction:
+        return 0, 0
     now = now or timezone.now()
     finished, problems = 0, 0
     for lot in AuctionLot.objects.filter(status='active', end_date__lte=now):

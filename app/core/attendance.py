@@ -4,6 +4,7 @@ from dataclasses import dataclass
 from datetime import time, timedelta
 
 from django import forms
+from core.modules import modules_for
 from django.contrib.auth.models import User
 from django.core.paginator import Paginator
 from django.db.models import Count, Exists, F, OuterRef, Q
@@ -183,6 +184,10 @@ def attendance_stats(request):
         sent_at__isnull=False, points_processed_at__isnull=False, event_date__lte=today
     )
     skirmishes = Skirmish.objects.filter(reviewed_at__isnull=False, started_at__lte=timezone.now())
+    if not modules_for(request).events:
+        events = events.none()
+    if not modules_for(request).skirmishes:
+        skirmishes = skirmishes.none()
     params = request.GET.copy()
     if params.get('period') == '30' and not (params.get('date_from') or params.get('date_to')):
         params.update(

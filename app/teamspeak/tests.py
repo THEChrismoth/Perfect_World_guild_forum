@@ -62,6 +62,31 @@ class BotApiTests(TestCase):
                 self.client.get(reverse('tsbot_api:state'), **bot_headers()).status_code, 403
             )
 
+    @override_settings(TS_MODE='off')
+    def test_disabled_rejects_requests_and_tasks(self):
+        self.assertIsNone(TsTask.enqueue('verify_link'))
+        response = self.client.get(reverse('tsbot_api:state'), **bot_headers())
+        self.assertEqual(response.status_code, 403)
+
+    def test_external_tasks_are_isolated(self):
+        TsTask.enqueue('delete_room', cid=123)
+        with override_settings(TS_MODE='external', TS_SERVER_KEY='other', TS_MANAGE=False, TS_ROOMS=False):
+            self.assertIsNone(TsTask.enqueue('grant_guild'))
+            self.assertIsNone(TsTask.enqueue('install_license'))
+            verify = TsTask.enqueue('verify_link')
+            data = self.client.get(reverse('tsbot_api:state'), **bot_headers()).json()
+            self.assertEqual([t['id'] for t in data['tasks']], [verify.pk])
+        self.assertEqual(TsTask.objects.get(type='delete_room').status, 'pending')
+
+    @override_settings(TS_MODE='external', TS_SERVER_KEY='other')
+    def test_independent_external_capabilities(self):
+        with override_settings(TS_MANAGE=True, TS_ROOMS=False):
+            self.assertEqual(TsTask.allowed_types(), {'verify_link', 'grant_guild', 'revoke_guild'})
+            self.assertIsNone(TsTask.enqueue('create_room'))
+        with override_settings(TS_MANAGE=False, TS_ROOMS=True):
+            self.assertEqual(TsTask.allowed_types(), {'verify_link', 'create_room', 'delete_room'})
+            self.assertIsNone(TsTask.enqueue('grant_guild'))
+
     def test_state_hands_out_tasks_once(self):
         task = TsTask.enqueue('grant_guild', uid=UID_A)
 
@@ -208,6 +233,24 @@ class LinkFlowTests(TestCase):
         self.client.post(reverse('teamspeak:request_access'))
 
         self.assertFalse(TsTask.objects.exists())
+
+    def test_profile_reports_result_for_confirmed_uid_and_server(self):
+        self.client.post(reverse('teamspeak:request_access'))
+        link = TsLink.objects.get(user=self.user)
+        self.client.get(reverse('teamspeak:confirm', args=[link.token]))
+        grant = TsTask.objects.get(type='grant_guild', user=self.user)
+        url = reverse('profile_view', args=[self.user.username])
+        self.assertContains(self.client.get(url), 'Ожидается выдача группы гильдии')
+        grant.status = 'done'
+        grant.save(update_fields=['status'])
+        for server_key, uid in [('another-server', UID_A), (grant.server_key, UID_B)]:
+            TsTask.objects.create(type='revoke_guild', user=self.user, status='done',
+                                  server_key=server_key, payload={'uid': uid})
+        self.assertContains(self.client.get(url), 'Бот выдал вам группу гильдии')
+        revoke = TsTask.enqueue('revoke_guild', user=self.user, uid=UID_A)
+        revoke.status = 'done'
+        revoke.save(update_fields=['status'])
+        self.assertContains(self.client.get(url), 'Бот снял группу гильдии')
 
     def test_profile_card_shown_to_owner(self):
         response = self.client.get(reverse('profile_view', args=[self.user.username]))

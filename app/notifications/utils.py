@@ -1,3 +1,5 @@
+from core.models import ModuleSettings
+from core.modules import notification_module
 from .models import Notification
 from django.contrib.auth.models import User, Group
 from django.db import transaction
@@ -59,6 +61,9 @@ def send_notification(
     Returns:
         Созданное уведомление либо None, если получатель по имени или ID не найден.
     """
+    module = notification_module(notification_type, link)
+    if module and not getattr(ModuleSettings.load(), module):
+        return None
     # Получаем пользователя если передан username или id.
     if isinstance(user, str):
         try:
@@ -79,10 +84,20 @@ def send_notification(
 
 def save_notification_batch(notifications):
     """Сохранить список уведомлений и поставить пуши в той же транзакции."""
-    if notifications:
+    modules = None
+    allowed = []
+    for notice in notifications:
+        module = notification_module(notice.notification_type, notice.link)
+        if module:
+            modules = modules or ModuleSettings.load()
+            if not getattr(modules, module):
+                continue
+        allowed.append(notice)
+    if allowed:
         with transaction.atomic():
-            Notification.objects.bulk_create(notifications)
-            enqueue_push_for_users(notification.user_id for notification in notifications)
+            Notification.objects.bulk_create(allowed)
+            enqueue_push_for_users(notification.user_id for notification in allowed)
+    return len(allowed)
 
 
 def send_notification_to_group(group_name, title, message, notification_type='info', link=None):
@@ -103,8 +118,7 @@ def send_notification_to_group(group_name, title, message, notification_type='in
                     link=link,
                 )
             )
-        save_notification_batch(notifications)
-        return len(notifications)
+        return save_notification_batch(notifications)
     except Group.DoesNotExist:
         return 0
 
@@ -125,8 +139,7 @@ def send_notification_to_all(title, message, notification_type='info', link=None
                 link=link,
             )
         )
-    save_notification_batch(notifications)
-    return len(notifications)
+    return save_notification_batch(notifications)
 
 
 def send_notification_to_admins(title, message, notification_type='info', link=None, perm=None):
@@ -149,8 +162,7 @@ def send_notification_to_admins(title, message, notification_type='info', link=N
                 link=link,
             )
         )
-    save_notification_batch(notifications)
-    return len(notifications)
+    return save_notification_batch(notifications)
 
 
 def get_unread_count(user):

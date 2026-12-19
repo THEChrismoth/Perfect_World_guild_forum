@@ -10,7 +10,7 @@ from events.utils import get_presence_report
 from skirmishes.models import Participant, Skirmish
 from teamspeak.attendance import finalize
 from teamspeak.models import EventPresence
-from .models import SiteSettings
+from .models import ModuleSettings, SiteSettings
 from .roles import GUILD_GROUP
 
 
@@ -42,6 +42,14 @@ class AttendanceStatsTests(TestCase):
         if invited:
             event.sent_to_users.add(self.member)
         return event
+
+    def test_disabled_skirmishes_excluded_from_totals(self):
+        self.skirmish(1)
+        modules = ModuleSettings.objects.create(pk=1, skirmishes=False)
+        self.assertEqual(self.client.get(self.url).context['skirmish_count'], 0)
+        modules.skirmishes = True
+        modules.save()
+        self.assertEqual(self.client.get(self.url).context['skirmish_count'], 1)
 
     def skirmish(self, days, *, reviewed=True):
         start = self.now - timedelta(days=days)

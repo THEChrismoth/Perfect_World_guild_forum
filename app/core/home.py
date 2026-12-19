@@ -2,6 +2,7 @@
 
 from datetime import timedelta
 
+from core.modules import modules_for
 from django.contrib.auth.decorators import login_required
 from django.contrib.auth.models import User
 from django.db.models import Count, Exists, Max, OuterRef, Q, Subquery
@@ -34,7 +35,7 @@ def recent_topics(user):
     )
 
 
-def member_data(user, include_all_events=False):
+def member_data(user, modules, include_all_events=False):
     """Собрать предстоящие приглашения, торги и голосования без изменения данных."""
     now = timezone.now()
     answers = EventAttendance.objects.filter(notification_id=OuterRef('pk'), user=user)
@@ -56,6 +57,8 @@ def member_data(user, include_all_events=False):
         )
         .order_by('event_date', 'start_time', 'pk')
     )
+    if not modules.events:
+        dates = dates.none()
     if not include_all_events:
         dates = dates.filter(sent_to_users=user)
     visible_dates = [date for date in dates.iterator(chunk_size=50) if date.response_open]
@@ -76,6 +79,8 @@ def member_data(user, include_all_events=False):
         )
         .order_by('end_date', '-created_at')
     )
+    if not modules.auction:
+        lots = lots.none()
     outbid = lots.filter(my_bid__isnull=False).exclude(leader_id=user.pk).count()
     voting = Application.objects.filter(status='voting', approved_at__isnull=False).annotate(
         already_voted=Exists(
@@ -111,13 +116,14 @@ def member_data(user, include_all_events=False):
 @login_required
 def home(request):
     """Показать главную с учётом членства, прав и личных задач игрока."""
+    modules = modules_for(request)
     user = request.user
     member = is_guild_member(user)
     management = member and user.is_staff
     data = {
         'is_member': member,
         'is_management_home': management,
-        'topics': [] if member else recent_topics(user),
+        'topics': [] if member or not modules.forum else recent_topics(user),
         'today': timezone.localdate(),
         'profile': user.profile,
         'quick_actions': [],
@@ -128,10 +134,11 @@ def home(request):
             user.has_perm(f'events.{action}_eventnotification')
             for action in ('view', 'change', 'add')
         )
-        data.update(member_data(user, include_all_events=include_all))
+        data.update(member_data(user, modules, include_all_events=include_all))
         from skirmishes.views import widget_data
 
-        data.update(widget_data(user))
+        if modules.skirmishes:
+            data.update(widget_data(user))
         if data['unanswered_events']:
             data['attention'].append(
                 {
@@ -169,7 +176,7 @@ def home(request):
             ('events.add_eventtype', 'Создать ивент', 'plus', 'admin:events_eventtype_add'),
             ('auction.add_auctionlot', 'Создать лот', 'gavel', 'admin:auction_auctionlot_add'),
         ]:
-            if not management and user.has_perm(permission):
+            if not management and getattr(modules, permission.split('.')[0]) and user.has_perm(permission):
                 data['quick_actions'].append({'label': label, 'icon': icon, 'url': reverse(route)})
         if user.has_perm('reception.view_application'):
             pending = Application.objects.filter(status='pending').count()
@@ -187,6 +194,6 @@ def home(request):
     if management:
         from .home_management import management_data
 
-        data.update(management_data(user))
+        data.update(management_data(user, modules))
     template = 'core/home_dashboard.html' if member else 'core/home.html'
     return render(request, template, data)

@@ -16,6 +16,7 @@ import json
 import logging
 from functools import wraps
 
+from core.modules import modules_for
 from django.conf import settings
 from django.contrib.auth.decorators import login_not_required
 from django.db import transaction
@@ -25,7 +26,7 @@ from django.views.decorators.csrf import csrf_exempt
 from django.views.decorators.http import require_GET, require_POST
 
 from . import attendance
-from .models import TeamSpeakSettings, TsTask
+from .models import BotControl, TeamSpeakSettings, TsTask
 from .tasks import apply_task_result
 from skirmishes.models import Skirmish
 from skirmishes.presence import record_presence as record_skirmish_presence
@@ -43,7 +44,7 @@ def bot_api(view):
     @wraps(view)
     def wrapper(request, *args, **kwargs):
         expected = settings.TSBOT_API_TOKEN
-        if not expected:
+        if settings.TS_MODE == 'off' or not expected:
             return JsonResponse(
                 {'error': 'API бота отключено: не задан TSBOT_API_TOKEN'}, status=403
             )
@@ -69,12 +70,15 @@ def state(request):
     now = timezone.now()
     TeamSpeakSettings.objects.update_or_create(pk=1, defaults={'bot_last_seen': now})
 
-    TsTask.objects.filter(status='running', started_at__lt=now - STALE_TASK_AFTER).update(
+    queue = TsTask.objects.filter(
+        server_key=settings.TS_SERVER_KEY, type__in=TsTask.allowed_types()
+    )
+    queue.filter(status='running', started_at__lt=now - STALE_TASK_AFTER).update(
         status='pending'
     )
     with transaction.atomic():
         tasks = list(
-            TsTask.objects.select_for_update()
+            queue.select_for_update()
             .filter(status='pending')
             .order_by('created_at')[:MAX_TASKS_PER_POLL]
         )
@@ -82,11 +86,14 @@ def state(request):
             status='running', started_at=now
         )
 
-    attendance.finalize_due(now)
-    sessions = attendance.active_sessions(now)
+    sessions = []
+    tracking = BotControl.features()['attendance']
+    if tracking and modules_for(request).events:
+        attendance.finalize_due(now)
+        sessions = attendance.active_sessions(now)
     skirmish_id = (
         Skirmish.objects.filter(ended_at__isnull=True).values_list('pk', flat=True).first()
-    )
+    ) if tracking and modules_for(request).skirmishes else None
     return JsonResponse(
         {
             'tasks': [
@@ -102,15 +109,22 @@ def state(request):
 
 @bot_api
 @require_POST
+@transaction.atomic
 def task_result(request, task_id):
     data = _json_body(request)
     if data is None:
         return JsonResponse({'error': 'Ожидается JSON'}, status=400)
     try:
-        task = TsTask.objects.get(pk=task_id)
+        task = TsTask.objects.select_for_update().get(
+            pk=task_id, server_key=settings.TS_SERVER_KEY
+        )
     except TsTask.DoesNotExist:
         return JsonResponse({'error': 'Задача не найдена'}, status=404)
 
+    if task.status in ('done', 'failed'):
+        return JsonResponse({'ok': True})
+    if task.status != 'running' and task.type not in TsTask.allowed_types():
+        return JsonResponse({'error': 'Задача не найдена'}, status=404)
     task.status = 'done' if data.get('ok') else 'failed'
     task.result = data.get('data') or None
     task.error = (data.get('error') or '')[:2000]
@@ -126,6 +140,8 @@ def presence(request):
     data = _json_body(request)
     if not isinstance(data, dict) or not isinstance(data.get('clients'), list):
         return JsonResponse({'error': 'Ожидается {"clients": [...]}'}, status=400)
+    if not BotControl.features()['attendance']:
+        return JsonResponse({'ok': True, 'marks': 0, 'skirmish_marks': 0})
     clients = data['clients']
     if len(clients) > 2000 or any(
         not isinstance(client, dict)
@@ -143,15 +159,20 @@ def presence(request):
     if session_id is not None and (type(session_id) is not int or session_id < 1):
         return JsonResponse({'error': 'Некорректный номер замеса'}, status=400)
     now = timezone.now()
-    marks = attendance.record_presence(data['clients'], now)
-    skirmish_marks = record_skirmish_presence(clients, session_id, now)
-    attendance.finalize_due(now)
+    marks = attendance.record_presence(data['clients'], now) if modules_for(request).events else 0
+    skirmish_marks = (
+        record_skirmish_presence(clients, session_id, now) if modules_for(request).skirmishes else 0
+    )
+    if modules_for(request).events:
+        attendance.finalize_due(now)
     return JsonResponse({'ok': True, 'marks': marks, 'skirmish_marks': skirmish_marks})
 
 
 @bot_api
 @require_GET
 def license_file(request):
+    if settings.TS_MODE != 'builtin':
+        return JsonResponse({'error': 'Лицензия недоступна'}, status=403)
     ts_settings = TeamSpeakSettings.load()
     if not ts_settings.license_data:
         return JsonResponse({'error': 'Лицензия не загружена'}, status=404)

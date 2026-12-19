@@ -41,9 +41,9 @@
         <div class="auth-brand-body">
             <h1 class="auth-brand-title">Всё о жизни гильдии — в одном месте</h1>
             <ul class="auth-features">
-                <li>{% ga_icon "message" %}<span><b>Форум</b>Обсуждения, новости и гайды гильдии</span></li>
-                <li>{% ga_icon "swords" %}<span><b>Ивенты и отряды</b>Приглашения, состав пати и учёт посещения</span></li>
-                <li>{% ga_icon "gavel" %}<span><b>Аукцион</b>Ставки очками активности за участие в жизни гильдии</span></li>
+{% if modules.forum %}                <li>{% ga_icon "message" %}<span><b>Форум</b>Обсуждения, новости и гайды гильдии</span></li>{% endif %}
+{% if modules.events %}                <li>{% ga_icon "swords" %}<span><b>Ивенты и отряды</b>Приглашения, состав пати и учёт посещения</span></li>{% endif %}
+{% if modules.auction %}                <li>{% ga_icon "gavel" %}<span><b>Аукцион</b>Ставки очками активности за участие в жизни гильдии</span></li>{% endif %}
                 <li>{% ga_icon "file-text" %}<span><b>Приём в гильдию</b>Заявка, проверка и голосование участников</span></li>
             </ul>
             {% if demo_mode %}

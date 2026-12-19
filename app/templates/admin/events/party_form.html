@@ -5,7 +5,8 @@
     <header class="ga-events-head"><div><h1>{{ event_type.name }} · отряд {{ party.number }}</h1><p>Постоянный состав · {{ event_type.party_size }} мест вместе с лидером.</p></div></header>
     {% include 'admin/events/includes/type_navigation.html' with type_section='roster' %}
     <form method="post" class="ga-card ga-events-roster-form">{% csrf_token %}
-        {{ form.non_field_errors }}
+        {{ form.version }}{{ form.version.errors }}{{ form.non_field_errors }}
+        {% if form.errors %}<a href="{{ request.path }}">Открыть актуальный состав</a>{% endif %}
         <div class="ga-events-field">{{ form.leader.label_tag }}{{ form.leader }}{{ form.leader.errors }}</div>
         <div class="ga-events-field">
             <label for="player-search">Участники</label>

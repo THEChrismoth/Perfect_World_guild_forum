@@ -8,6 +8,7 @@
 import math
 from datetime import timedelta
 
+from core.modules import modules_for
 from django.contrib.auth.models import Group, User
 from django.db.models import Count
 from django.db.models.functions import TruncDate
@@ -161,7 +162,7 @@ def build_dashboard(request):
             )
 
     # ----- Аукцион -----
-    if can('auction.view_auctionlot'):
+    if modules_for(request).auction and can('auction.view_auctionlot'):
         from auction.models import AuctionLot
 
         active = AuctionLot.objects.filter(status='active')
@@ -187,7 +188,7 @@ def build_dashboard(request):
                 )
             )
 
-    if can('auction.view_auctionbid'):
+    if modules_for(request).auction and can('auction.view_auctionbid'):
         from auction.models import AuctionBid
 
         bids_week = AuctionBid.objects.filter(created_at__gte=week_ago)
@@ -207,7 +208,7 @@ def build_dashboard(request):
         )
 
     # ----- Форум -----
-    if can('forum.view_post'):
+    if modules_for(request).forum and can('forum.view_post'):
         from forum.models import Post, Topic
 
         posts_week = Post.objects.filter(created_at__gte=week_ago).count()
@@ -246,7 +247,7 @@ def build_dashboard(request):
             )
 
     # ----- Ивенты -----
-    if can('events.view_eventnotification'):
+    if modules_for(request).events and can('events.view_eventnotification'):
         from events.models import EventNotification
 
         upcoming = EventNotification.objects.filter(event_date__gte=now.date()).count()
@@ -275,11 +276,11 @@ def build_dashboard(request):
     actions.append(
         {'icon': 'table', 'label': 'Таблица активности', 'url': _url('admin:activity_management')}
     )
-    if can('auction.add_auctionlot'):
+    if modules_for(request).auction and can('auction.add_auctionlot'):
         actions.append(
             {'icon': 'gavel', 'label': 'Новый лот', 'url': _url('admin:auction_auctionlot_add')}
         )
-    if can('events.add_eventnotification'):
+    if modules_for(request).events and can('events.add_eventnotification'):
         actions.append(
             {
                 'icon': 'megaphone',
@@ -287,7 +288,7 @@ def build_dashboard(request):
                 'url': _url('admin:events_eventnotification_add'),
             }
         )
-    if can('forum.add_category'):
+    if modules_for(request).forum and can('forum.add_category'):
         actions.append(
             {
                 'icon': 'folder',
@@ -579,8 +580,8 @@ def _system_alerts(now):
         alerts.append(
             _alert(
                 'warning',
-                f'Задачи бота TeamSpeak с ошибкой за сутки: {failed}',
-                _url('admin:teamspeak_tstask_changelist', 'status__exact=failed'),
+                f'Действия бота TeamSpeak с ошибкой за сутки: {failed}',
+                _url('admin:journals_botentry_changelist', 'status__exact=failed'),
                 'Журнал',
             )
         )

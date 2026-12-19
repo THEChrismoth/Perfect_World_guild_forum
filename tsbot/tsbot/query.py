@@ -120,9 +120,14 @@ class ServerQuery:
                 fields = parse_item(line[len('error ') :])
                 error_id = int(fields.get('id', 0))
                 if error_id != 0:
-                    raise QueryError(error_id, fields.get('msg', 'ошибка'))
+                    message = fields.get('msg', 'ошибка')
+                    if 'failed_permid' in fields:
+                        message += f" — ID права {fields['failed_permid']}"
+                    raise QueryError(error_id, message)
                 return data
-            if line.startswith('notify'):
+            if line.startswith(('notify', 'selected schandlerid=', 'Welcome to the TeamSpeak')) or line in (
+                'TS3', 'TS3 ServerQuery'
+            ):
                 continue  # Уведомления о событиях бот не подписывает, но на всякий случай пропускаем
             data.extend(parse_item(item) for item in line.split('|'))
 
@@ -151,7 +156,7 @@ class ServerQuery:
                 return self._read_response()
             except QueryError as error:
                 if error.error_id != FLOOD_ERROR or attempt == FLOOD_RETRIES:
-                    raise
+                    raise QueryError(error.error_id, f'{cmd}: {error.message}') from None
                 time.sleep(3.5)
 
     def list(self, cmd, *flags, **params):
@@ -164,8 +169,8 @@ class ServerQuery:
             return []
 
 
-def connect(host, port, password, nickname, log=print, wait_seconds=120):
-    """Дождаться сервера, войти как serveradmin и выбрать виртуальный сервер 1."""
+def connect(host, port, password, nickname, log=print, wait_seconds=120, *, login='serveradmin', sid=1):
+    """Дождаться сервера, войти и выбрать виртуальный сервер."""
     deadline = time.time() + wait_seconds
     while True:
         try:
@@ -176,10 +181,16 @@ def connect(host, port, password, nickname, log=print, wait_seconds=120):
                 raise ConnectionError(f'Не удалось подключиться к {host}:{port}: {error}') from None
             log('Жду запуска сервера TeamSpeak...')
             time.sleep(3)
-    query.command('login', client_login_name='serveradmin', client_login_password=password)
-    query.command('use', sid=1)
     try:
-        query.command('clientupdate', client_nickname=nickname)
-    except QueryError:
-        pass  # Ник занят — не страшно
-    return query
+        query.command('login', client_login_name=login, client_login_password=password)
+        if sid is not None:
+            query.command('use', sid=sid)
+        if nickname:
+            try:
+                query.command('clientupdate', client_nickname=nickname)
+            except QueryError:
+                pass
+        return query
+    except Exception:
+        query.close()
+        raise

@@ -3,18 +3,59 @@ import socket
 
 from django import forms
 from django.contrib import admin, messages
+from django.contrib.admin.actions import delete_selected as django_delete_selected
+from django.contrib.auth.admin import GroupAdmin
+from django.contrib.auth.models import Group
 from django.http import Http404
 from django.shortcuts import redirect
 from django.urls import path, reverse
 from django.utils.html import format_html
 
 from .mail import send_site_mail
-from .models import SiteSettings
+from .models import ModuleSettings, SiteSettings
+from .modules import modules_for
+from .roles import SYSTEM_GROUPS
 
 SECRET_FIELDS = {
     'email_host_password': 'clear_email_password',
     'captcha_private_key': 'clear_captcha_private_key',
 }
+
+
+admin.site.unregister(Group)
+
+
+@admin.register(Group)
+class GuildGroupAdmin(GroupAdmin):
+    """Защитить имена и записи групп, по которым сайт определяет роли."""
+
+    actions = ('delete_selected',)
+
+    def get_readonly_fields(self, request, obj=None):
+        fields = super().get_readonly_fields(request, obj)
+        if obj and obj.name in SYSTEM_GROUPS:
+            return (*fields, 'name')
+        return fields
+
+    def has_delete_permission(self, request, obj=None):
+        if obj and obj.name in SYSTEM_GROUPS:
+            return False
+        return super().has_delete_permission(request, obj)
+
+    @admin.action(permissions=['delete'], description='Удалить выбранные группы')
+    def delete_selected(self, request, queryset):
+        """Отменить удаление всего выбора, если в нём есть системные группы."""
+        names = list(queryset.filter(name__in=SYSTEM_GROUPS).values_list('name', flat=True))
+        if not names:
+            return django_delete_selected(self, request, queryset)
+        if len(names) == 1:
+            message = f'«{names[0]}» — системная группа. Её нельзя удалить.'
+        else:
+            groups = ' и '.join(f'«{name}»' for name in names)
+            message = f'{groups} — системные группы. Их нельзя удалить.'
+        if queryset.exclude(name__in=SYSTEM_GROUPS).exists():
+            message += ' Остальные группы сохранены. Чтобы удалить их, снимите выделение с системных групп.'
+        self.message_user(request, message, level=messages.ERROR)
 
 
 class AccentSwatchSelect(forms.RadioSelect):
@@ -162,7 +203,12 @@ class SiteSettingsAdmin(admin.ModelAdmin):
         ),
     )
 
-    # Здесь хранятся пароль почты и ключи — только для суперпользователей.
+    def get_fieldsets(self, request, obj=None):
+        return [
+            section for section in self.fieldsets
+            if section[0] != 'Замесы' or modules_for(request).skirmishes
+        ]
+
     def has_module_permission(self, request):
         return request.user.is_superuser
 
@@ -249,3 +295,48 @@ class SiteSettingsAdmin(admin.ModelAdmin):
                     f'Тестовое письмо отправлено на {request.user.email}. Проверьте почту и папку «Спам»',
                 )
         return redirect(url)
+
+
+@admin.register(ModuleSettings)
+class ModuleSettingsAdmin(admin.ModelAdmin):
+    change_form_template = 'admin/core/modulesettings/change_form.html'
+    fields = ('events', 'skirmishes', 'arena', 'auction', 'koslist', 'forum')
+    cards = {
+        'events': ('calendar', 'Расписание, составы отрядов, приглашения и учёт явки.'),
+        'skirmishes': ('zap', 'Внезапные сборы по коду и отметки присутствия в TeamSpeak.'),
+        'arena': ('users', 'Поиск напарников по классу и характеристикам персонажа.'),
+        'auction': ('gavel', 'Торги за предметы гильдии и ставки очками активности.'),
+        'koslist': ('skull', 'Списки враждебных гильдий и игроков с профилями персонажей.'),
+        'forum': ('message', 'Темы, ответы, вложения и обсуждения ивентов.'),
+    }
+
+    def render_change_form(self, request, context, *args, **kwargs):
+        form = context['adminform'].form
+        context['module_cards'] = [
+            (form[name], icon, description) for name, (icon, description) in self.cards.items()
+        ]
+        context['enabled_count'] = sum(bool(form[name].value()) for name in self.cards)
+        context['title'] = 'Модули'
+        context['subtitle'] = None
+        return super().render_change_form(request, context, *args, **kwargs)
+
+    def has_module_permission(self, request):
+        return request.user.is_superuser
+
+    def has_change_permission(self, request, obj=None):
+        return request.user.is_superuser
+
+    def has_view_permission(self, request, obj=None):
+        return request.user.is_superuser
+
+    def has_add_permission(self, request):
+        return False
+
+    def has_delete_permission(self, request, obj=None):
+        return False
+
+    def changelist_view(self, request, extra_context=None):
+        if not self.has_change_permission(request):
+            raise Http404
+        ModuleSettings.objects.get_or_create(pk=1)
+        return redirect('admin:core_modulesettings_change', 1)

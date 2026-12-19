@@ -7,6 +7,7 @@ urlpatterns = [
     path('', views.event_index, name='event_index'),
     # Фиксированные адреса должны идти до <slug>, иначе my-votes/ примется за slug ивента.
     path('parties/<int:party_id>/edit/', views.party_edit, name='party_edit'),
+    path('parties/<int:party_id>/move/', views.party_move, name='party_move'),
     path('my-votes/', views.my_votes, name='my_votes'),
     path('vote/<int:notification_id>/send/', views.invitation_send, name='invitation_send'),
     path('<slug:event_type_slug>/invite/', views.invitation_create, name='invitation_create'),

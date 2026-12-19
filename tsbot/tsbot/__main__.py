@@ -4,12 +4,15 @@ run   — настроить сервер по channels.json и работать
 setup — только настроить сервер и выйти
 """
 
+import json
 import os
+import signal
 import sys
 from functools import partial
 from pathlib import Path
 
 from .bot import Bot
+from .external import login
 from .query import QueryError, connect
 from .setup import Setup, load_config
 from .site_api import SiteApi
@@ -21,6 +24,14 @@ def log(message):
 
 def main():
     mode = sys.argv[1] if len(sys.argv) > 1 else 'run'
+    if path := os.getenv('TS_EXTERNAL_CONFIG'):
+        Path('/tmp/connected').unlink(missing_ok=True)
+        config = json.loads(Path(path).read_text(encoding='utf-8'))
+        connect_query = partial(login, config)
+        query = connect_query()
+        run_bot(connect_query, query, config, config, '/tmp')
+        return
+
     password = os.environ.get('TS3_SERVERADMIN_PASSWORD', '')
     if not password:
         raise SystemExit('Не задан TS3_SERVERADMIN_PASSWORD в .env')
@@ -47,6 +58,10 @@ def main():
         query.close()
         return
 
+    run_bot(connect_query, query, config, guild, ts_data_dir)
+
+
+def run_bot(connect_query, query, config, guild, ts_data_dir):
     token = os.environ.get('TSBOT_API_TOKEN', '')
     if not token:
         log(
@@ -66,7 +81,16 @@ def main():
     )
     bot.query = query
     log('Бот запущен: жду задач от сайта')
-    bot.run_forever()
+    if config.get('protocol') == 'voice':
+        def stop(signum, frame):
+            raise SystemExit(0)
+
+        signal.signal(signal.SIGTERM, stop)
+    try:
+        bot.run_forever()
+    finally:
+        if bot.query is not None:
+            bot.query.close()
 
 
 if __name__ == '__main__':

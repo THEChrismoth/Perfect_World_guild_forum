@@ -10,6 +10,9 @@
 """
 
 import argparse
+import getpass
+import hashlib
+import tempfile
 import ipaddress
 import json
 import os
@@ -22,6 +25,7 @@ import sys
 import time
 import urllib.error
 import urllib.request
+from functools import lru_cache
 from pathlib import Path
 
 # Настоящий путь к скрипту, даже если guild запущен через ссылку из /usr/local/bin.
@@ -183,6 +187,8 @@ def require_root(command):
 
 def find_ts_key():
     """Вернуть ключ администратора TeamSpeak из логов бота или None."""
+    if current_ts(read_env()) != 'builtin':
+        return None
     lines = compose(
         'logs', '--no-log-prefix', 'tsbot', check=False, capture=True
     ).stdout.splitlines()
@@ -289,6 +295,336 @@ def build_site(*options, revision=None, check=True):
     return result
 
 
+TS_PROFILES = {'builtin': 'teamspeak', 'external': 'ts-external', 'off': ''}
+TS_NAMES = {'builtin': 'встроенный сервер', 'external': 'внешний TS3', 'off': 'отключено'}
+
+
+def current_ts(env):
+    """Определить режим в том числе для установок до появления TS_MODE."""
+    profiles = [p.strip() for p in env.get('COMPOSE_PROFILES', '').strip('"\'').split(',')]
+    return next((mode for mode, profile in TS_PROFILES.items() if profile and profile in profiles), 'off')
+
+
+def choose_ts(args, current=None):
+    """Запросить режим, сохранив настройки при обновлении без терминала."""
+    preset = getattr(args, 'ts_mode', None)
+    if not current and not preset and getattr(args, 'accept_ts_license', False):
+        return 'builtin'
+    if current and not preset and not sys.stdin.isatty():
+        return None
+    if current:
+        label = TS_NAMES[current]
+        if current == 'external':
+            try:
+                protocol = read_ts_config(read_env()).get('protocol', 'raw')
+                label += ' / ' + {'voice': 'автономный бот', 'web': 'WebQuery', 'client': 'ClientQuery',
+                                  'ssh': 'ServerQuery SSH', 'raw': 'ServerQuery Raw'}[protocol]
+            except (GuildError, OSError, ValueError, KeyError):
+                warn('Не удалось определить способ подключения. Выберите 2 для перенастройки.')
+        info(f'TeamSpeak сейчас: {label}. Enter — сохранить настройки.')
+    if preset:
+        return preset
+    choices = dict(zip('123', TS_NAMES))
+    answer = ask(
+        'TeamSpeak: 1 — поднять контейнер TS3, 2 — удалённый сервер, 3 — отключить',
+        default='0' if current else '1',
+        validate=lambda x: None if x in choices or (current and x == '0') else 'Выберите 1, 2 или 3',
+    )
+    return choices.get(answer)
+
+
+def probe_ts(config):
+    """Проверить подключение из Docker, передав пароль через stdin."""
+    if config.get('protocol') in ('ssh', 'voice'):
+        image = external_image()
+        options = []
+    else:
+        image = 'python:3.13-alpine'
+        options = ['-v', f'{ROOT / "tsbot"}:/app:ro', '-w', '/app']
+    result = run(
+        'docker', 'run', '--rm', '-i', *options, image, 'python', '-B', '-m', 'tsbot.external',
+        input=json.dumps(config), capture=True, check=False,
+    )
+    if result.returncode:
+        raise GuildError(result.stderr.strip() or 'Ошибка проверки TeamSpeak')
+    return json.loads(result.stdout)
+
+
+@lru_cache(maxsize=1)
+def external_image():
+    """Собрать образ внешнего бота один раз за сеанс настройки."""
+    info('Подготавливаю контейнер для проверки подключения')
+    return run('docker', 'build', '-q', '--target', 'external', './tsbot',
+               capture=True).stdout.strip().splitlines()[-1]
+
+
+def select_server(config):
+    """Выбрать доступный сервер по номеру или голосовому порту."""
+    servers = probe_ts(dict(config, action='list'))['servers']
+    if not servers:
+        warn('Список серверов недоступен или пуст. Используйте голосовой порт.')
+        return {'voice_port': int(ask('Голосовой порт TS3', default='9987', validate=validate_port))}
+    for index, server in enumerate(servers, 1):
+        print(f"  {index}. {server['name']} — порт {server['port']}, "
+              f"онлайн {server['online']}/{server['limit']}")
+    index = 1
+    if len(servers) > 1:
+        index = int(ask('Номер сервера', validate=lambda x: None
+                        if x in {str(i) for i in range(1, len(servers) + 1)}
+                        else 'Выберите номер из списка'))
+    selected = servers[index - 1]
+    info(f"Выбран сервер {selected['name']} (ID {selected['id']})")
+    return {'sid': selected['id']}
+
+
+def read_ts_config(env):
+    filename = env.get('TS_CONFIG_FILE', '')
+    if not re.fullmatch(r'ts-[a-f0-9]{24}\.json', filename):
+        raise GuildError('Некорректный TS_CONFIG_FILE в .env')
+    return json.loads((ROOT / 'secrets' / filename).read_text(encoding='utf-8'))
+
+
+def check_voice_bot(service):
+    """Проверить свежесть связи без второго подключения с тем же ником."""
+    result = compose('exec', '-T', service, 'python', '-c',
+                     'import os,time; exit(int(time.time()-os.stat("/tmp/voice-online").st_mtime>15))',
+                     capture=True, check=False)
+    if result.returncode:
+        raise GuildError(f'Нет свежего подтверждения связи. Проверьте guild logs {service}')
+    info('Автономный бот на связи с сервером и сайтом. Права записи проверяются при выполнении задач.')
+
+
+def cmd_ts_check(args):
+    """Проверить подключение TeamSpeak без изменения настроек и очереди задач."""
+    env = read_env()
+    mode = current_ts(env)
+    info(f'TeamSpeak: {TS_NAMES[mode]}')
+    if mode == 'off':
+        return
+    if mode == 'external':
+        config = read_ts_config(env)
+        info(f"Протокол: {config.get('protocol', 'raw')}, порт {config['port']}")
+        if config.get('protocol') == 'voice':
+            return check_voice_bot('tsbot-external')
+        data = probe_ts(config)
+        if data.get('warning'):
+            warn(data['warning'])
+        if config.get('protocol') == 'client' and (config['manage'] or config.get('rooms')):
+            warn('Проверены команды и чтение данных. Права записи проверяются при выполнении задач.')
+        info(f"Каналы явки: {', '.join(config['channels'])}")
+        if config.get('sgid'):
+            info(f"Группа: {data['groups'][config['sgid']]}")
+    else:
+        # Для локальных тестов Compose может заменить только бота у встроенного сервера.
+        if compose('exec', '-T', 'tsbot', 'test', '-f', '/tmp/voice-online', capture=True, check=False).returncode == 0:
+            return check_voice_bot('tsbot')
+        result = compose('exec', '-T', 'tsbot', 'python', '-m', 'tsbot.external',
+                         '--builtin', capture=True, check=False)
+        if result.returncode:
+            raise GuildError(result.stderr.strip() or 'Не удалось проверить встроенный сервер')
+        data = json.loads(result.stdout)
+    info(f"TeamSpeak доступен. Каналов: {len(data['paths'])}")
+    for name, value in data.get('rights', {}).items():
+        print(f'  {name} = {value}')
+
+
+def voice_identity(host, port):
+    """Сохранить отдельную идентичность для каждого голосового адреса между настройками."""
+    directory = ROOT / 'secrets'
+    directory.mkdir(mode=0o700, exist_ok=True)
+    key = hashlib.sha256(f'{host.lower()}:{port}'.encode()).hexdigest()
+    path = directory / f'voice-{key}.key'
+    if not path.exists():
+        identity = probe_ts({'protocol': 'voice', 'action': 'identity'})['identity']
+        with os.fdopen(os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600),
+                       'w', encoding='utf-8') as file:
+            file.write(identity)
+    return path.read_text(encoding='utf-8')
+
+
+def external_ts():
+    """Запросить параметры и проверить выбранные объекты на внешнем сервере."""
+    if not sys.stdin.isatty():
+        raise GuildError('Для настройки внешнего TS3 нужен терминал')
+    methods = {'1': 'ssh', '2': 'raw', '3': 'web', '4': 'client', '5': 'voice'}
+    print('  1 — ServerQuery по SSH (логин и пароль)\n'
+          '  2 — ServerQuery Raw (логин и пароль)\n'
+          '  3 — WebQuery (API-ключ сервера)\n'
+          '  4 — ClientQuery (плагин обычного клиента TS3)\n'
+          '  5 — автономный бот в Docker (голосовой порт TS3, без ClientQuery)')
+    choice = ask('Подключение бота', default='1',
+                 validate=lambda x: None if x in methods else 'Выберите способ от 1 до 5')
+    protocol = methods[choice]
+    default = {'ssh': '10022', 'raw': '10011', 'web': '10443', 'client': '25639', 'voice': '9987'}[protocol]
+    if protocol == 'client':
+        info('Оставьте в клиенте TS3 одну вкладку с нужным сервером. Включите ClientQuery, '
+             'подпишитесь на каналы и укажите адрес плагина, доступный из Docker.')
+    if protocol in ('raw', 'client'):
+        warn('Соединение без шифрования. Используйте закрытую сеть или защищённый туннель.')
+    if protocol == 'web':
+        tls = not confirm('Использовать HTTP без шифрования вместо HTTPS? Только для защищённой сети', False)
+        if not tls:
+            warn('HTTP передаёт ключ открытым текстом. Используйте только в защищённой сети.')
+            default = '10080'
+    host = ask('Хост подключения бота', validate=lambda x: None
+               if re.fullmatch(r'[\w:][\w.:-]*', x) else 'Укажите имя хоста или IP без порта')
+    port = int(ask('Порт подключения бота', default=default, validate=validate_port))
+    config = {'host': host, 'port': port, 'protocol': protocol}
+    if protocol == 'web':
+        config['tls'] = tls
+    if protocol == 'ssh':
+        key = probe_ts(dict(config, action='key'))
+        info(f"Отпечаток SSH: {key['fingerprint']}")
+        if not confirm('Отпечаток совпадает с полученным от администратора TS3?', False):
+            raise GuildError('Ключ SSH не подтверждён')
+        config['ssh_key'] = key['key']
+    if protocol == 'voice':
+        config['nickname'] = ask('Ник автономного бота', default='ClanerBot')
+        config['voice_password'] = getpass.getpass('Пароль сервера TS3 (Enter, если нет): ')
+        config['identity'] = voice_identity(host, port)
+    elif protocol in ('web', 'client'):
+        source = 'WebQuery сервера' if protocol == 'web' else 'плагина ClientQuery'
+        config['api_key'] = getpass.getpass(f'API-ключ {source}: ').strip()
+        if not re.fullmatch(r'[!-~]+', config['api_key']):
+            raise GuildError('Нужен API-ключ без пробелов и управляющих символов')
+    else:
+        config['login'] = ask('Логин ServerQuery', validate=lambda x: None if x else 'Укажите логин')
+        config['password'] = getpass.getpass('Пароль ServerQuery: ')
+        if not config['password']:
+            raise GuildError('Нужен пароль ServerQuery')
+    if protocol not in ('client', 'voice'):
+        config.update(select_server(config))
+    config['manage'] = confirm('Разрешить выдачу и отзыв группы?', False)
+    config['rooms'] = confirm('Разрешить создание и удаление личных комнат?', False)
+    if protocol in ('client', 'voice') and (config['manage'] or config['rooms']):
+        warn('Выдайте права отдельной учётной записи бота. Фактические права записи '
+             'можно проверить только при выполнении задач.')
+    data = probe_ts(config)
+    if data.get('warning'):
+        warn(data['warning'])
+    config['server_uid'] = data['server_uid']
+    if protocol == 'voice':
+        info(f"UID автономного бота: {data['bot_uid']}. Выдайте ему права подписки на каналы и личных сообщений.")
+    paths = data['paths']
+    if not paths or (config['manage'] or config['rooms']) and not data['groups']:
+        raise GuildError('Нет доступных каналов или групп')
+    for cid, path in paths.items():
+        print(f"  {cid} — {' / '.join(path)}")
+    selected = ask('ID каналов явки с подканалами через запятую',
+                   validate=lambda x: None if all(i.strip() in paths for i in x.split(','))
+                   else 'Выберите ID из списка')
+    config['channels'] = [i.strip() for i in selected.split(',')]
+    if config['rooms']:
+        config['parent'] = ask('ID раздела личных комнат',
+                               validate=lambda x: None if x in paths else 'Нет такого канала')
+    if config['manage'] or config['rooms']:
+        warn('Выбирайте только группу участников без административных прав.')
+        for sgid, name in data['groups'].items():
+            print(f'  {sgid} — {name}')
+        question = 'ID группы для выдачи участникам' if config['manage'] else 'ID группы для прав входа в комнаты'
+        config['sgid'] = ask(question,
+                             validate=lambda x: None if x in data['groups'] else 'Нет такой группы')
+    probe_ts(config)
+    return config
+
+
+def validate_port(value):
+    if not re.fullmatch('[0-9]{1,5}', value) or not 1 <= int(value) <= 65535:
+        return 'Укажите число от 1 до 65535'
+
+
+def ts_values(mode, env):
+    """Подготовить профиль Compose и отдельные настройки бота."""
+    profiles = [
+        p.strip() for p in env.get('COMPOSE_PROFILES', '').strip('"\'').split(',')
+        if p.strip() not in TS_PROFILES.values()
+    ]
+    if TS_PROFILES[mode]:
+        profiles.append(TS_PROFILES[mode])
+    values = {
+        'COMPOSE_PROFILES': ','.join(profiles), 'TS_MODE': mode,
+        'TS_MANAGE': '1' if mode == 'builtin' else '0', 'TS_SERVER_KEY': mode,
+        'TS_ROOMS': '1' if mode == 'builtin' else '0',
+        'TS_CONFIG_FILE': '', 'TS_VOICE_ADDRESS': '',
+        'TSBOT_API_TOKEN': secrets.token_hex(32) if mode != 'off' else '',
+    }
+    if mode == 'builtin':
+        values['TS3SERVER_LICENSE'] = 'accept'
+        if not env.get('TS3_SERVERADMIN_PASSWORD'):
+            values['TS3_SERVERADMIN_PASSWORD'] = secrets.token_hex(16)
+    elif mode == 'external':
+        config = external_ts()
+        values['TS_VOICE_ADDRESS'] = ask(
+            'Адрес для игроков (домен или IP, при необходимости с портом)',
+            validate=lambda x: None if re.fullmatch(r'[\w.\-:\[\]]{1,200}', x) else 'Проверьте адрес',
+        )
+        values['TS_SERVER_KEY'] = hashlib.sha256(config['server_uid'].encode()).hexdigest()
+        values['TS_MANAGE'] = str(int(config['manage']))
+        values['TS_ROOMS'] = str(int(config.get('rooms', config['manage'])))
+        filename = f'ts-{secrets.token_hex(12)}.json'
+        directory = ROOT / 'secrets'
+        directory.mkdir(mode=0o700, exist_ok=True)
+        with os.fdopen(os.open(directory / filename, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600),
+                       'w', encoding='utf-8') as file:
+            json.dump(config, file)
+        values['TS_CONFIG_FILE'] = filename
+    return values
+
+
+def replace_env(content):
+    """Атомарно заменить настройки установки."""
+    with tempfile.NamedTemporaryFile(dir=ROOT, prefix='.env.', delete=False) as file:
+        file.write(content)
+    os.replace(file.name, ENV_FILE)
+
+
+def switch_ts(mode, revision):
+    """Применить режим и убрать прежние сервисы после проверки нового."""
+    original = ENV_FILE.read_bytes()
+    env = read_env()
+    old = current_ts(env)
+    if mode == 'builtin':
+        ask_ts_license(env.get('TS3SERVER_LICENSE') == 'accept')
+    values = ts_values(mode, env)
+    lines = [line for line in original.decode().splitlines()
+             if re.sub(r'^\s*(export\s+)?', '', line).partition('=')[0].strip() not in values]
+    lines.extend(f'{key}={value}' for key, value in values.items())
+    DEPLOYED_REVISION.unlink(missing_ok=True)
+    replace_env(('\n'.join(lines) + '\n').encode())
+    try:
+        build_site(revision=revision)
+        if mode == 'external':
+            require_external_ready()
+    except (SystemExit, Exception, KeyboardInterrupt):
+        replace_env(original)
+        DEPLOYED_REVISION.unlink(missing_ok=True)
+        compose('up', '-d', check=False)
+        if mode != old and mode != 'off':
+            remove_ts(mode, check=False)
+        if values['TS_CONFIG_FILE']:
+            (ROOT / 'secrets' / values['TS_CONFIG_FILE']).unlink(missing_ok=True)
+        raise
+    if old != mode and old != 'off':
+        remove_ts(old)
+    filename = env.get('TS_CONFIG_FILE', '')
+    if re.fullmatch(r'ts-[a-f0-9]{24}\.json', filename):
+        (ROOT / 'secrets' / filename).unlink(missing_ok=True)
+
+
+def remove_ts(mode, check=True):
+    services = ['tsbot', 'teamspeak'] if mode == 'builtin' else ['tsbot-external']
+    compose('--profile', TS_PROFILES[mode], 'rm', '-sf', *services, check=check)
+
+
+def require_external_ready():
+    def ready():
+        return compose('exec', '-T', 'tsbot-external', 'test', '-f', '/tmp/connected',
+                       capture=True, check=False).returncode == 0
+
+    if not wait('Внешний TeamSpeak и связь с сайтом', ready, 120):
+        raise GuildError('Бот не подключился. Проверьте guild logs tsbot-external.')
+
+
 def cmd_update(args):
     """Обновить сайт до последнего релиза (или до master с --dev) и запустить сервисы."""
     if git('diff', '--quiet', 'HEAD', '--', check=False).returncode != 0:
@@ -324,11 +660,17 @@ def cmd_update(args):
 
     after = head()
     ensure_push_defaults()
+    mode = None
+    if getattr(args, 'ts_mode', None) or (sys.stdin.isatty() and ENV_FILE.exists()):
+        current = current_ts(read_env())
+        mode = choose_ts(args, current)
+        if mode == current and mode != 'external':
+            mode = None
     try:
         deployed = DEPLOYED_REVISION.read_bytes().strip()
     except FileNotFoundError:
         deployed = None
-    if before == after and not args.force and deployed == after.encode('ascii'):
+    if not mode and before == after and not args.force and deployed == after.encode('ascii'):
         info(
             f'Установлена последняя версия ({version_string()}). Пересобрать всё равно: guild update --force'
         )
@@ -340,7 +682,10 @@ def cmd_update(args):
         print()
 
     info('Собираю и перезапускаю сайт')
-    build_site('--remove-orphans', revision=after)
+    if mode:
+        switch_ts(mode, after)
+    else:
+        build_site('--remove-orphans', revision=after)
     info('Удаляю старые образы')
     run('docker', 'image', 'prune', '-f', check=False, capture=True)
     info(f'Готово, версия {version_string()}')
@@ -385,6 +730,9 @@ def cmd_shell(args):
 
 def cmd_ts_key(args):
     """Показать ключ администратора TeamSpeak из логов бота."""
+    if current_ts(read_env()) != 'builtin':
+        info('Ключ администратора доступен только для встроенного сервера.')
+        return
     key = find_ts_key()
     if not key:
         warn(
@@ -404,7 +752,10 @@ def cmd_info(args):
     print(f'{BOLD}Сайт гильдии{RESET}, версия {version_string()}, папка {ROOT}\n')
     print(f'  Сайт:               {site}')
     print(f'  Админ-панель:       {site}/admin/')
-    print(f'  Адрес TeamSpeak:    {ts_address() or "(сайт не запущен)"}')
+    mode = current_ts(read_env())
+    print(f'  TeamSpeak:          {TS_NAMES[mode]}')
+    if mode != 'off':
+        print(f'  Адрес TeamSpeak:    {ts_address() or "(сайт не запущен)"}')
     key = find_ts_key()
     if key:
         print(f'  Ключ TeamSpeak:     {key}  (Права → Использовать ключ привилегий)')
@@ -639,7 +990,7 @@ def print_dns_records(domains, ts_domain, ip4):
     """Напечатать записи DNS, которые нужно создать у регистратора."""
     ip = ip4 or '<IP сервера>'
     rows = [('A', name, ip, '') for name in domains]
-    if ts_domain not in domains:
+    if ts_domain and ts_domain not in domains:
         rows.append(('A', ts_domain, ip, 'для TeamSpeak, без прокси Cloudflare'))
         rows.append(
             (
@@ -674,14 +1025,14 @@ def check_dns(domains, ts_domain, assume_yes):
     while True:
         info('Проверяю DNS')
         problems = []
-        for name in dict.fromkeys(domains + [ts_domain]):
+        for name in dict.fromkeys(domains + ([ts_domain] if ts_domain else [])):
             found = domain_problems(name, ip4, ip6, voice=name == ts_domain)
             print(f'  {FAIL if found else OK} {name}')
             problems += found
         for problem in problems:
             print(f'    {YELLOW}{problem}{RESET}')
 
-        srv = srv_ok(domains[0], ts_domain) if ts_domain not in domains else None
+        srv = srv_ok(domains[0], ts_domain) if ts_domain and ts_domain not in domains else None
         if srv is not None:
             print(
                 f'  {OK if srv else "-"} SRV _ts3._udp.{domains[0]}'
@@ -709,16 +1060,17 @@ def check_dns(domains, ts_domain, assume_yes):
             return bool(srv), False
 
 
-def busy_ports():
+def busy_ports(builtin=True):
     """Вернуть строки о занятых портах, которые нужны сайту и TeamSpeak."""
     result = run('ss', '-Htulnp', check=False, capture=True)
+    ports = PORTS if builtin else PORTS - {("udp", TS_PORT), ("tcp", 30033)}
     busy = []
     for line in result.stdout.splitlines():
         parts = line.split()
         if len(parts) < 5:
             continue
         port = parts[4].rpartition(':')[2]
-        if port.isdigit() and (parts[0], int(port)) in PORTS:
+        if port.isdigit() and (parts[0], int(port)) in ports:
             program = re.search(r'\("([^"]+)"', line)
             busy.append(
                 f'{parts[0]} {port} — {program.group(1) if program else "неизвестная программа"}'
@@ -853,7 +1205,7 @@ def setup_existing(args):
     if answer == 'i':
         cmd_info(args)
     elif answer == 'u':
-        cmd_update(argparse.Namespace(dev=False, force=False))
+        cmd_update(argparse.Namespace(dev=False, force=False, ts_mode=None))
 
 
 def cmd_setup(args):
@@ -870,10 +1222,12 @@ def cmd_setup(args):
 
     print(f'{BOLD}Установка сайта гильдии{RESET}, версия {version_string()}\n')
 
+    mode = choose_ts(args)
+    builtin = mode == 'builtin'
     if shutil.which('ss'):
-        busy = busy_ports()
+        busy = busy_ports(builtin)
         if busy:
-            warn('Заняты порты, которые нужны сайту и TeamSpeak:')
+            warn('Заняты порты, необходимые для установки:')
             for line in busy:
                 warn(f'  {line}')
             warn(
@@ -897,7 +1251,7 @@ def cmd_setup(args):
             option='--ts-domain',
             validate=validate_domain,
         )
-    )
+    ) if builtin else None
     srv, dns_ok = check_dns(domains, ts_domain, args.yes)
 
     login = ask(
@@ -907,9 +1261,13 @@ def cmd_setup(args):
         option='--admin',
         validate=validate_login,
     )
-    ask_ts_license(args.accept_ts_license)
+    if builtin:
+        ask_ts_license(args.accept_ts_license)
 
     ensure_docker()
+    values = ts_values(mode, {})
+    if mode == 'external':
+        ts_domain = values['TS_VOICE_ADDRESS']
 
     info('Создаю настройки (.env)')
     state = {
@@ -926,9 +1284,7 @@ def cmd_setup(args):
             'DJANGO_SECRET_KEY': secrets.token_urlsafe(50),
             'POSTGRES_PASSWORD': secrets.token_hex(24),
             'BACKUP_ENCRYPTION_PASSWORD': secrets.token_urlsafe(24),
-            'TS3SERVER_LICENSE': 'accept',
-            'TS3_SERVERADMIN_PASSWORD': secrets.token_hex(16),
-            'TSBOT_API_TOKEN': secrets.token_hex(32),
+            **values,
         }
     )
     cmd_install(args)
@@ -970,6 +1326,9 @@ def finish_setup(state):
         raise GuildError(
             f'Сайт не запустился за 5 минут. Посмотрите логи: guild logs web. {resume}'
         )
+    mode = current_ts(read_env())
+    if mode == 'external':
+        require_external_ready()
     password = secrets.token_urlsafe(18)
     result = compose(
         'exec',
@@ -984,10 +1343,11 @@ def finish_setup(state):
     )
     if result.returncode != 0:
         raise GuildError(f'Не удалось создать администратора: {result.stderr.strip()}. {resume}')
-    manage('ts_address', ts_domain, capture=True)
+    if mode == 'builtin':
+        manage('ts_address', ts_domain, capture=True)
     SETUP_STATE.unlink()
 
-    ts_key = wait('Сервер TeamSpeak и бот', find_ts_key, 180)
+    ts_key = wait('Сервер TeamSpeak и бот', find_ts_key, 180) if mode == 'builtin' else None
     # Пока домен не указывает на сервер, сертификат не выдадут — ждать незачем.
     https = state.get('dns_ok', True) and wait(
         'HTTPS-сертификат', lambda: site_responds(domain), 120
@@ -999,16 +1359,17 @@ def finish_setup(state):
     print(f'  Админ-панель:        https://{domain}/admin/')
     print(f'  Логин:               {BOLD}{login}{RESET}')
     print(f'  Пароль:              {BOLD}{password}{RESET}')
-    print(
-        f'  Адрес TeamSpeak:     {BOLD}{ts_domain}{RESET}'
-        + (f' (или просто {domain} — настроена SRV-запись)' if srv else '')
-    )
+    if ts_domain:
+        print(
+            f'  Адрес TeamSpeak:     {BOLD}{ts_domain}{RESET}'
+            + (f' (или просто {domain} — настроена SRV-запись)' if srv else '')
+        )
     if ts_key:
         print(f'  Ключ TeamSpeak:      {BOLD}{ts_key}{RESET}')
         print(
             '                       в клиенте: Права → Использовать ключ привилегий — вы станете администратором'
         )
-    else:
+    elif mode == 'builtin':
         print('  Ключ TeamSpeak:      бот ещё запускается — посмотрите позже: guild ts-key')
     print(f'\n  {YELLOW}{BOLD}Пароль шифрования резервных копий: {backup_password}{RESET}')
     print(
@@ -1024,6 +1385,7 @@ def finish_setup(state):
         print('  на этот сервер. Если через пару часов не откроется — guild logs caddy')
     print(
         '\n  Откройте в файрволе хостинга порты 80, 443 (TCP) и 9987 (UDP), 30033 (TCP) для TeamSpeak.'
+        if mode == 'builtin' else '\n  Откройте порты 80 и 443 для сайта.'
     )
     print(
         '  Управление сайтом: guild (меню) или guild help. Данные для входа (без паролей): guild info'
@@ -1084,7 +1446,7 @@ def build_parser():
         'services',
         nargs='*',
         metavar='сервис',
-        help='web, scheduler, push, caddy, db, teamspeak, tsbot',
+        help='web, scheduler, push, caddy, db, teamspeak, tsbot, tsbot-external',
     )
     add('status', cmd_status, 'что запущено', aliases=['ps'])
     add('info', cmd_info, 'адреса сайта и TeamSpeak, ключ TeamSpeak')
@@ -1110,6 +1472,7 @@ def build_parser():
     restore.add_argument('--no-media', action='store_true', help='восстановить только базу')
     add('admin', cmd_admin, 'добавить администратора сайта')
 
+    add('ts-check', cmd_ts_check, 'проверить подключение и права TeamSpeak')
     add('ts-key', cmd_ts_key, 'ключ администратора TeamSpeak')
 
     add('manage', cmd_manage, 'любая команда Django: guild manage check_auctions').add_argument(
@@ -1121,6 +1484,8 @@ def build_parser():
     setup = add(
         'setup', cmd_setup, 'первая установка: DNS, Docker, настройки и запуск (нужен sudo)'
     )
+    for command in (setup, update):
+        command.add_argument('--ts-mode', choices=TS_NAMES, help='режим TeamSpeak')
     setup.add_argument('--domain', help='домен сайта, несколько — через запятую')
     setup.add_argument('--ts-domain', help='домен TeamSpeak (по умолчанию ts.<домен сайта>)')
     setup.add_argument('--admin', help='логин администратора сайта')

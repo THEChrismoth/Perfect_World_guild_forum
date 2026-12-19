@@ -30,8 +30,12 @@
 
 	import public_uploads avatars
 	import public_uploads site
-	import public_uploads forum/posts
-	import public_uploads auction/lots
+	handle /media/forum/posts/* {
+		reverse_proxy web:8000
+	}
+	handle /media/auction/lots/* {
+		reverse_proxy web:8000
+	}
 	handle /media/* {
 		respond 404
 	}

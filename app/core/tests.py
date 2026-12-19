@@ -427,6 +427,71 @@ class SiteSettingsTests(TestCase):
 
 
 @override_settings(SECURE_SSL_REDIRECT=False)
+class SystemGroupAdminTests(TestCase):
+    def test_superuser_cannot_rename_or_delete_system_groups(self):
+        from django.contrib.auth.models import Group
+        from .roles import SYSTEM_GROUPS
+
+        self.client.force_login(User.objects.create_superuser('group-admin'))
+        other = Group.objects.create(name='Свободная группа')
+        listing = reverse('admin:auth_group_changelist')
+        protected = Group.objects.filter(name__in=SYSTEM_GROUPS)
+        both = self.client.post(listing, {
+            'action': 'delete_selected', '_selected_action': list(protected.values_list('pk', flat=True)),
+        }, follow=True)
+        self.assertContains(both, 'системные группы. Их нельзя удалить.')
+        for name in SYSTEM_GROUPS:
+            with self.subTest(name=name):
+                group = Group.objects.get(name=name)
+                url = reverse('admin:auth_group_change', args=[group.pk])
+                page = self.client.get(url)
+                self.assertNotContains(page, 'name="name"')
+                self.assertNotContains(page, reverse('admin:auth_group_delete', args=[group.pk]))
+                self.client.post(url, {'name': 'Новое имя'})
+                delete = reverse('admin:auth_group_delete', args=[group.pk])
+                self.assertEqual(self.client.post(delete, {'post': 'yes'}).status_code, 403)
+                single = self.client.post(listing, {
+                    'action': 'delete_selected', '_selected_action': [group.pk],
+                }, follow=True)
+                self.assertContains(single, f'«{name}» — системная группа. Её нельзя удалить.')
+                self.assertNotContains(single, 'Не удается удалить')
+                mixed = self.client.post(listing, {
+                    'action': 'delete_selected', '_selected_action': [group.pk, other.pk],
+                    'post': 'yes',
+                }, follow=True)
+                self.assertContains(mixed, 'Остальные группы сохранены.')
+                group.refresh_from_db()
+                self.assertEqual(group.name, name)
+                other.refresh_from_db()
+        self.client.post(reverse('admin:auth_group_change', args=[other.pk]), {'name': 'Новая'})
+        other.refresh_from_db()
+        self.assertEqual(other.name, 'Новая')
+        self.client.post(listing, {
+            'action': 'delete_selected', '_selected_action': [other.pk], 'post': 'yes',
+        })
+        self.assertFalse(Group.objects.filter(pk=other.pk).exists())
+
+
+class PartyLeaderGroupTests(TestCase):
+    def test_migration_creates_and_restores_group_without_global_access(self):
+        from django.contrib.auth.models import Group
+
+        from .roles import PARTY_LEADER_GROUP, ensure_guild_group
+
+        group = Group.objects.get(name=PARTY_LEADER_GROUP)
+        self.assertFalse(group.permissions.exists())
+        user = User.objects.create_user('leader')
+        user.groups.add(group)
+        user.refresh_from_db()
+        self.assertFalse(user.is_staff)
+        self.assertFalse(user.has_perm('events.change_party'))
+        ensure_guild_group(using='default')
+        self.assertTrue(user.groups.filter(pk=group.pk).exists())
+        group.delete()
+        ensure_guild_group(using='default')
+        self.assertEqual(Group.objects.filter(name=PARTY_LEADER_GROUP).count(), 1)
+
+
 class ModeratorRoleTests(TestCase):
     def setUp(self):
         from django.contrib.auth.models import Group
