@@ -15,11 +15,14 @@ from django.contrib.auth.models import Group, Permission
 from django.core.exceptions import PermissionDenied
 
 GUILD_GROUP = 'Член гильдии'
+PARTY_LEADER_GROUP = 'Пати-лидер'
+SYSTEM_GROUPS = (GUILD_GROUP, PARTY_LEADER_GROUP)
 
 
 def ensure_guild_group(using, **kwargs):
-    """Создать группу членов гильдии при миграциях выбранной базы."""
-    Group.objects.using(using).get_or_create(name=GUILD_GROUP)
+    """Создать группы игроков при установке и восстановить недостающие при обновлении."""
+    for name in SYSTEM_GROUPS:
+        Group.objects.using(using).get_or_create(name=name)
 
 
 def is_guild_member(user):

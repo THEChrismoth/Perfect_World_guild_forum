@@ -11,6 +11,7 @@ from django.utils.html import format_html
 
 from core.admin_mixins import NoRelatedPopupsMixin, related_hint
 from .forms import PartyRosterForm
+from .leaders import sync_leaders
 from .models import EventType, Event, Party, PartyMember, EventNotification, EventAttendance
 from .services import save_party_roster
 from .utils import send_event_notification
@@ -167,6 +168,7 @@ class EventTypeAdmin(EventsAdminMixin, NoRelatedPopupsMixin, admin.ModelAdmin):
         queryset.filter(archived_at__isnull=True).update(
             is_active=False, archived_at=now, updated_at=now
         )
+        sync_leaders(using=queryset.db)
 
     def get_urls(self):
         return [
