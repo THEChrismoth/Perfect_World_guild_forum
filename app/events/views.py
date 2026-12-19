@@ -1,3 +1,4 @@
+from django.http import Http404, JsonResponse
 from django.shortcuts import render, get_object_or_404, redirect
 from django.contrib.auth.decorators import login_required
 from django.contrib import messages
@@ -93,13 +94,70 @@ def event_index(request):
     )
 
 
+def _party_players(user, kind):
+    """Вернуть участников текущего отряда лидера, включая его самого."""
+    players = set(Party.objects.filter(event__event_type=kind, leader=user)
+                  .values_list('members__user_id', flat=True))
+    if players:
+        players.discard(None)
+        players.add(user.pk)
+    return players
+
+
+def _report_players(user, kind):
+    """Ограничить персональные ответы и явку тем же составом, что и на странице отрядов."""
+    if user.has_perm('events.change_party') or user.has_perm('events.change_eventnotification'):
+        return None
+    return _party_players(user, kind) or {user.pk}
+
+
+def _responses(request, kind, players=None):
+    """Выбрать доступную дату и ответы без комментариев и фактической явки."""
+    dates = list(
+        visible_invitations(request.user)
+        .filter(event_type=kind, sent_at__isnull=False)
+        .select_related(None)
+        .only('pk', 'event_date')
+        .order_by('event_date')
+    )
+    selected = request.GET.get('date')
+    if selected:
+        current = next((d for d in dates if str(d.pk) == selected), None)
+        if not current:
+            raise Http404
+    else:
+        current = next((d for d in dates if d.event_date >= timezone.localdate()), None)
+        if not current and dates:
+            current = dates[-1]
+    answers = {}
+    if current:
+        votes = current.attendances.all()
+        if players is not None:
+            votes = votes.filter(user_id__in=players)
+        answers = dict(votes.values_list('user_id', 'status'))
+    return {'response_dates': dates, 'selected_date': current, 'answers': answers}
+
+
 @login_required
 @guild_member_required
 def event_detail(request, event_type_slug):
     """Показать постоянные отряды и историю дат одного типа ивента."""
     event_type = get_object_or_404(EventType, slug=event_type_slug, is_active=True)
+    officer = request.user.has_perm('events.change_party')
+    if 'answers' in request.GET:
+        players = None if officer else _party_players(request.user, event_type)
+        if not officer and not players:
+            raise PermissionDenied
+        return JsonResponse(_responses(request, event_type, players)['answers'])
     event = _roster_queryset().filter(event_type=event_type).first()
     parties = _party_cards(event)
+    mine = None
+    for party in parties:
+        if any(m['role'] == 'leader' and m['user'] == request.user for m in party['members']):
+            mine = party
+        party['can_edit'] = officer or party is mine
+    players = {m['user'].pk for m in mine['members']} if mine and not officer else None
+    context = _responses(request, event_type, players) if officer or mine else {}
     from django.core.paginator import Paginator
 
     dates = (
@@ -116,6 +174,8 @@ def event_detail(request, event_type_slug):
             'event': event,
             'parties': parties,
             'dates_page': page,
+            'my_party': mine,
+            **context,
             'filled_slots': sum(party['filled_slots'] for party in parties),
         },
     )
@@ -164,7 +224,7 @@ def vote_view(request, notification_id):
             return redirect('events:vote_results', notification_id=notification_id)
 
     # Статистика.
-    stats = get_attendance_stats(notification_id)
+    stats = get_attendance_stats(notification_id, _report_players(request.user, event_type))
 
     context = {
         'notification': notification,
@@ -184,11 +244,16 @@ def vote_results(request, notification_id):
     """Показать ответы и фактическую явку на дату ивента."""
 
     notification = _get_invitation(request, notification_id)
-    stats = get_attendance_stats(notification_id)
+    players = _report_players(request.user, notification.event_type)
+    stats = get_attendance_stats(notification_id, players)
 
     from django.core.paginator import Paginator
 
     rows = get_presence_report(notification)
+    invited = notification.sent_to_users.all()
+    if players is not None:
+        rows = [row for row in rows if row['user'].pk in players]
+        invited = invited.filter(pk__in=players)
     page = Paginator(rows, 40).get_page(request.GET.get('page'))
     context = {
         'notification': notification,
@@ -196,7 +261,7 @@ def vote_results(request, notification_id):
         'stats': stats,
         'presence_rows': page,
         'presence_page': page,
-        'invited_count': notification.sent_to_users.count(),
+        'invited_count': invited.count(),
         'present_count': sum(row['present'] for row in rows),
         'unanswered_count': sum(row['answer'] is None for row in rows),
         'can_answer': notification.response_open
@@ -261,33 +326,73 @@ def attendance_review(request, notification_id):
 @login_required
 @guild_member_required
 def party_edit(request, party_id):
-    """Редактировать постоянный отряд по праву управления отрядами."""
+    """Разрешить офицеру управлять отрядами, а пати-лидеру менять участников своего отряда."""
     from .forms import PartyRosterForm
     from .services import save_party_roster
 
-    if not request.user.has_perm('events.change_party'):
-        raise PermissionDenied
+    officer = request.user.has_perm('events.change_party')
     party = get_object_or_404(
         Party.objects.select_related('event__event_type'),
         pk=party_id,
         event__event_type__archived_at__isnull=True,
     )
-    form = PartyRosterForm(request.POST or None, party=party)
+    kind = party.event.event_type
+    if not officer and (party.leader_id != request.user.pk or not kind.is_active):
+        raise PermissionDenied
+    form = PartyRosterForm(request.POST if request.method == 'POST' else None,
+                           party=party, officer=officer)
+    players = None
+    if not officer:
+        players = set(form.fields['members'].queryset.values_list('pk', flat=True))
+        players.add(request.user.pk)
+    context = _responses(request, kind, players)
+    if players is not None and context['selected_date']:
+        for player_id in players:
+            context['answers'].setdefault(player_id, 'none')
+    if request.method == 'GET' and 'answers' in request.GET:
+        return JsonResponse(context['answers'])
     if request.method == 'POST' and form.is_valid():
         try:
             save_party_roster(
-                party, form.cleaned_data['leader'], form.cleaned_data['members'], actor=request.user
+                party, form.cleaned_data['leader'], form.cleaned_data['members'],
+                actor=request.user, version=form.cleaned_data['version'],
             )
         except ValidationError as error:
             form.add_error(None, error)
         else:
             messages.success(request, 'Постоянный отряд сохранён')
-            return redirect(party.event.get_absolute_url())
+            url = party.event.get_absolute_url()
+            if request.GET.get('date'):
+                url += f"?date={context['selected_date'].pk}"
+            return redirect(url)
     return render(
         request,
         'events/party_edit.html',
-        {'form': form, 'party': party, 'event_type': party.event.event_type},
+        {'form': form, 'party': party, 'event_type': kind, 'officer': officer, **context},
     )
+
+
+@login_required
+@guild_member_required
+@require_POST
+def party_move(request, party_id):
+    """Переместить участника отряда по запросу офицера."""
+    from .services import move_party_member
+
+    if not request.user.has_perm('events.change_party'):
+        raise PermissionDenied
+    source = get_object_or_404(Party.objects.select_related('event__event_type'), pk=party_id)
+    try:
+        target_id = int(request.POST.get('target', ''))
+        user_id = int(request.POST.get('player', ''))
+        player, target = move_party_member(source, target_id, user_id, request.user)
+    except ValueError:
+        messages.error(request, 'Выберите игрока и другой отряд.')
+    except ValidationError as error:
+        messages.error(request, error.messages[0])
+    else:
+        messages.success(request, f'{player.username} переведён в отряд №{target.number}.')
+    return redirect(source.event.get_absolute_url())
 
 
 def _get_invitation(request, notification_id):

@@ -1,10 +1,40 @@
 {% extends 'events/base_events.html' %}
-{% load ga_admin %}
+{% load ga_admin static %}
 {% block events_content %}
 <nav class="ev-crumbs" aria-label="Путь"><a href="{% url 'events:event_index' %}">Ивенты</a>{% ga_icon 'chevron-right' %}<span>{{ event_type.name }}</span></nav>
 <header class="ui-page-head"><div><h1 class="ui-page-title">{{ event_type.name }}</h1><p class="ui-page-sub">{{ event_type.description }}</p></div><div class="ui-page-actions">{% if modules.forum and event_type.forum_subcategory %}<a class="ui-btn ui-btn-secondary" href="{{ event_type.forum_subcategory.get_absolute_url }}">Обсуждение</a>{% endif %}{% if perms.events.add_eventnotification %}<a class="ui-btn ui-btn-primary" href="{% url 'events:invitation_create' event_type.slug %}">{% ga_icon 'calendar' %}Назначить дату</a>{% endif %}{% if perms.events.change_eventtype %}<a class="ui-btn ui-btn-secondary" href="{% url 'admin:events_eventtype_change' event_type.pk %}" aria-label="Настройки типа ивента">{% ga_icon 'settings' %}Настройки</a>{% endif %}</div></header>
 <div class="ev-summary"><div class="ui-card"><span>Отряды</span><strong>{{ parties|length }}</strong></div><div class="ui-card"><span>Места заняты</span><strong>{{ filled_slots }} <small>/ {{ event_type.total_slots }}</small></strong></div><div class="ui-card"><span>Игроков в отряде</span><strong>{{ event_type.party_size }}</strong></div></div>
 <section class="ev-section"><div class="ev-section-head"><div><h2>Постоянные отряды</h2><p class="ev-muted">Состав сохраняется между датами проведения.</p></div></div>{% if event.notes %}<div class="ui-card ev-notes">{{ event.notes|linebreaks }}</div>{% endif %}
-<div class="ev-parties">{% for party in parties %}<article class="ui-card ev-party"><div class="ui-card-head"><h3 class="ui-card-title">Отряд {{ party.number }}</h3><span class="ui-badge ui-badge-muted">{{ party.filled_slots }} / {{ party.total_slots }}</span></div><div class="ev-members">{% for member in party.members %}<div class="ev-member"><a class="ev-avatar" href="{% url 'profile_view' member.user.username %}" tabindex="-1" aria-hidden="true">{% if member.profile.avatar %}<img src="{{ member.profile.avatar.url }}" alt="">{% else %}{{ member.user.username|first|upper }}{% endif %}</a><div class="ev-member-copy"><a href="{% url 'profile_view' member.user.username %}">{{ member.user.username }}</a><span class="ev-muted">{{ member.profile.get_player_class_display }}</span></div>{% if member.role == 'leader' %}<span class="ui-badge ev-leader">Лидер</span>{% endif %}</div>{% empty %}<p class="ev-muted ev-party-empty">Игроки ещё не назначены.</p>{% endfor %}</div>{% if perms.events.change_party %}<div class="ev-card-actions"><a class="ui-btn ui-btn-secondary ui-btn-sm" href="{% url 'events:party_edit' party.id %}">{% ga_icon 'pencil' %}Редактировать состав</a></div>{% endif %}</article>{% empty %}<div class="ui-card ui-empty"><p>Постоянные отряды ещё не созданы.</p></div>{% endfor %}</div></section>
+{% if my_party %}<a class="ui-btn ui-btn-primary ui-btn-sm" href="{% url 'events:party_edit' my_party.id %}{% if selected_date %}?date={{ selected_date.pk }}{% endif %}" data-edit-party>Мой отряд №{{ my_party.number }}</a>{% endif %}
+{% include 'events/includes/roster_dates.html' %}
+<div class="ev-parties">{% for party in parties %}<article class="ui-card ev-party"><div class="ui-card-head"><h3 class="ui-card-title">Отряд {{ party.number }}</h3><span class="ui-badge ui-badge-muted">{{ party.filled_slots }} / {{ party.total_slots }}</span></div>{% if selected_date and party.can_edit %}<div class="ev-counts" data-counts></div>{% endif %}<div class="ev-members">{% for member in party.members %}<div class="ev-member"><a class="ev-avatar" href="{% url 'profile_view' member.user.username %}" tabindex="-1" aria-hidden="true">{% if member.profile.avatar %}<img src="{{ member.profile.avatar.url }}" alt="">{% else %}{{ member.user.username|first|upper }}{% endif %}</a><div class="ev-member-copy"><a href="{% url 'profile_view' member.user.username %}">{{ member.user.username }}</a>
+    {% if member.profile.player_class %}
+    <span class="ev-muted ev-member-class">
+        {% with icon=member.profile.get_icon_url %}
+        {% if icon %}<img src="{{ icon }}" width="18" height="18" alt="">{% endif %}
+        {% endwith %}
+        {{ member.profile.get_player_class_display }}
+    </span>
+    {% endif %}
+{% if selected_date and party.can_edit %}<small data-answer="{{ member.user.pk }}"></small>{% endif %}</div>{% if member.role == 'leader' %}<span class="ui-badge ev-leader">Пати-лидер</span>
+{% elif perms.events.change_party and parties|length > 1 %}
+<details class="ev-transfer">
+    <summary class="ui-btn ui-btn-secondary ui-btn-sm">Перевести</summary>
+    <form method="post" action="{% url 'events:party_move' party.id %}" class="ev-response-bar">
+        {% csrf_token %}
+        <input type="hidden" name="player" value="{{ member.user.pk }}">
+        <select class="ui-input" name="target" aria-label="Куда перевести {{ member.user.username }}" required>
+            <option value="">Выберите отряд</option>
+            {% for target in parties %}
+                {% if target.id != party.id %}
+                <option value="{{ target.id }}" {% if target.filled_slots >= target.total_slots %}disabled{% endif %}>Отряд {{ target.number }} · {{ target.filled_slots }}/{{ target.total_slots }}</option>
+                {% endif %}
+            {% endfor %}
+        </select>
+        <button class="ui-btn ui-btn-primary ui-btn-sm">Перевести игрока</button>
+    </form>
+</details>
+{% endif %}</div>{% empty %}<p class="ev-muted ev-party-empty">Игроки ещё не назначены.</p>{% endfor %}</div>{% if party.can_edit %}<div class="ev-card-actions"><a class="ui-btn ui-btn-secondary ui-btn-sm" data-edit-party href="{% url 'events:party_edit' party.id %}{% if selected_date %}?date={{ selected_date.pk }}{% endif %}">{% ga_icon 'pencil' %}Редактировать состав</a></div>{% endif %}</article>{% empty %}<div class="ui-card ui-empty"><p>Постоянные отряды ещё не созданы.</p></div>{% endfor %}</div></section>
 <section class="ui-card ev-section"><div class="ui-card-head"><div><h2 class="ui-card-title">Даты и явка</h2><p class="ev-muted">Приглашения, ответы и фактическое посещение.</p></div></div><div class="ev-date-list">{% for date in dates_page %}{% include 'events/includes/date_row.html' %}{% empty %}<p class="ev-muted">Даты пока не назначены.</p>{% endfor %}</div>{% include 'events/includes/pagination.html' with page=dates_page %}</section>
+{% if selected_date %}<script src="{% static 'events/js/roster.js' %}" defer></script>{% endif %}
 {% endblock %}

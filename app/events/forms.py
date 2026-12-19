@@ -3,7 +3,7 @@ from django.contrib.auth.models import User
 from django.db.models import Q
 
 from core.roles import GUILD_GROUP
-from .models import EventNotification
+from .models import EventNotification, PartyMember
 
 
 class AttendanceReviewForm(forms.Form):
@@ -21,6 +21,9 @@ class AttendanceReviewForm(forms.Form):
 
 
 class PartyRosterForm(forms.Form):
+    version = forms.CharField(widget=forms.HiddenInput, error_messages={
+        'required': 'Обновите страницу перед сохранением состава.',
+    })
     leader = forms.ModelChoiceField(label='Лидер', queryset=User.objects.none(), required=False)
     members = forms.ModelMultipleChoiceField(
         label='Участники',
@@ -29,10 +32,13 @@ class PartyRosterForm(forms.Form):
         widget=forms.CheckboxSelectMultiple,
     )
 
-    def __init__(self, *args, party, **kwargs):
+    def __init__(self, *args, party, officer=True, **kwargs):
         super().__init__(*args, **kwargs)
         self.party = party
-        current = list(party.members.values_list('user_id', flat=True))
+        from .services import roster_version
+
+        member_ids = list(party.members.values_list('user_id', flat=True))
+        current = member_ids.copy()
         if party.leader_id:
             current.append(party.leader_id)
         users = (
@@ -40,13 +46,25 @@ class PartyRosterForm(forms.Form):
             .distinct()
             .order_by('username')
         )
+        others = party.event.parties.exclude(pk=party.pk)
+        users = users.exclude(
+            pk__in=others.filter(leader__isnull=False).values('leader_id')
+        ).exclude(pk__in=PartyMember.objects.filter(party__in=others).values('user_id'))
         self.fields['leader'].queryset = users
-        self.fields['members'].queryset = users
+        if not officer:
+            self.fields['leader'].disabled = True
+            self.initial['leader'] = party.leader_id
+            users = users.exclude(pk=party.leader_id)
+        self.fields['members'].error_messages['invalid_choice'] = (
+            'Игрок уже занят в другом отряде или недоступен. Выберите замену.'
+        )
+        self.fields['members'].queryset = users.select_related('profile')
         self.fields['leader'].widget.attrs['class'] = 'ui-input'
         if not self.is_bound:
             self.initial.update(
                 leader=party.leader_id,
-                members=list(party.members.values_list('user_id', flat=True)),
+                members=member_ids,
+                version=roster_version(party, member_ids),
             )
 
     def clean(self):

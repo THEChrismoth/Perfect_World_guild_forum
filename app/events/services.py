@@ -1,10 +1,17 @@
-from django.core.exceptions import ValidationError
+from django.core.exceptions import PermissionDenied, ValidationError
 from django.db import transaction
+from django.utils.crypto import salted_hmac
 
 from journals.actions import record_action
 from journals.models import ActionEntry
 
 from .models import Event, Party, PartyMember, EventNotification, EventAttendance
+
+
+def roster_version(party, member_ids):
+    """Связать форму с конкретным отрядом, лидером и набором участников."""
+    state = (party.pk, party.leader_id, sorted(member_ids))
+    return salted_hmac('events.roster', repr(state), algorithm='sha256').hexdigest()
 
 
 def validate_roster(party, leader, members):
@@ -34,7 +41,7 @@ def validate_roster(party, leader, members):
 
 
 @transaction.atomic
-def save_party_roster(party, leader, members, *, actor=None):
+def save_party_roster(party, leader, members, *, actor=None, version=None):
     """Сохранить отряд под блокировкой общего постоянного состава.
 
     Args:
@@ -42,6 +49,7 @@ def save_party_roster(party, leader, members, *, actor=None):
         leader: Новый лидер либо None.
         members: Новый состав участников без лидера.
         actor: Пользователь, редактирующий состав, если нужно записать действие.
+        version: Подпись состава при открытии формы.
 
     Returns:
         Отряд с сохранённым лидером и актуальным составом.
@@ -57,12 +65,22 @@ def save_party_roster(party, leader, members, *, actor=None):
         .select_related('event__event_type')
         .get(pk=party.pk)
     )
+    if party.event.event_type.archived_at:
+        raise PermissionDenied
+    if actor is not None and not actor.has_perm('events.change_party'):
+        if party.leader_id != actor.pk or leader != actor or not party.event.event_type.is_active:
+            raise PermissionDenied
+    original = sorted(party.members.values_list('user_id', flat=True))
+    if version is not None and version != roster_version(party, original):
+        raise ValidationError(
+            'Состав уже изменён другим пользователем. Ваши правки не сохранены. Откройте актуальный состав.'
+        )
     members = list(members)
     validate_roster(party, leader, members)
     before = (
         {
             'ID лидера': party.leader_id,
-            'ID участников': sorted(party.members.values_list('user_id', flat=True)),
+            'ID участников': original,
         }
         if actor is not None
         else None
@@ -79,6 +97,35 @@ def save_party_roster(party, leader, members, *, actor=None):
     if actor is not None and before != after:
         record_action(actor, ActionEntry.Action.ROSTER, party, before=before, after=after)
     return party
+
+
+@transaction.atomic
+def move_party_member(source, target_id, user_id, actor):
+    """Перенести игрока внутри одного ивента с проверкой обоих составов под общей блокировкой."""
+    if not actor.has_perm('events.change_party'):
+        raise PermissionDenied
+    event = Event.objects.select_for_update().get(pk=source.event_id)
+    parties = {
+        party.pk: party for party in event.parties.filter(pk__in=[source.pk, target_id])
+        .select_related('leader', 'event__event_type').prefetch_related('members__user')
+    }
+    if len(parties) != 2:
+        raise ValidationError('Выберите другой отряд этого ивента.')
+    source, target = parties[source.pk], parties[target_id]
+    if not source.event.event_type.is_active or source.event.event_type.archived_at:
+        raise PermissionDenied
+    members = {m.user_id: m.user for m in source.members.all()}
+    player = members.pop(user_id, None)
+    if not player:
+        raise ValidationError('Игрок больше не числится участником исходного отряда.')
+    from core.roles import is_guild_member
+
+    if not player.is_active or not is_guild_member(player):
+        raise ValidationError('Игрок недоступен для переноса.')
+    save_party_roster(source, source.leader, members.values(), actor=actor)
+    incoming = [m.user for m in target.members.all()] + [player]
+    save_party_roster(target, target.leader, incoming, actor=actor)
+    return player, target
 
 
 @transaction.atomic

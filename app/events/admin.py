@@ -286,6 +286,7 @@ class PartyAdmin(EventsAdminMixin, NoRelatedPopupsMixin, admin.ModelAdmin):
                     form.cleaned_data['leader'],
                     form.cleaned_data['members'],
                     actor=request.user,
+                    version=form.cleaned_data['version'],
                 )
             except ValidationError as error:
                 form.add_error(None, error)

@@ -1,0 +1,12 @@
+{% if selected_date %}
+<div class="ev-response-bar">
+    <label for="roster-date">Ответы на ивент</label>
+    <select class="ui-input" id="roster-date" data-url="{{ request.path }}">
+        {% for date in response_dates %}
+        <option value="{{ date.pk }}" {% if date.pk == selected_date.pk %}selected{% endif %}>{{ date.event_date|date:"d.m.Y" }}</option>
+        {% endfor %}
+    </select>
+    <small class="ev-muted" role="status" data-sync>Обновление каждые 30 секунд</small>
+</div>
+{{ answers|json_script:"roster-answers" }}
+{% endif %}

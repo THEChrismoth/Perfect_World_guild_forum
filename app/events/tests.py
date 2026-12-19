@@ -93,7 +93,8 @@ class PermanentRosterTests(TestCase):
         self.users[0].user_permissions.add(Permission.objects.get(codename='change_party'))
         self.assertEqual(self.client.get(url).status_code, 200)
         response = self.client.post(
-            url, {'leader': self.users[0].pk, 'members': [self.users[1].pk]}
+            url, {'leader': self.users[0].pk, 'members': [self.users[1].pk],
+                  'version': self.client.get(url).context['form'].initial['version']}
         )
         self.assertRedirects(response, self.kind.get_absolute_url())
         self.first.refresh_from_db()
