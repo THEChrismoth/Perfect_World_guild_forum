@@ -15,20 +15,33 @@ def scan_key(host, port):
     """Получить ключ для сверки с отпечатком от администратора."""
     if not host or host.startswith('-') or any(c.isspace() for c in host):
         raise ValueError('Некорректный хост SSH')
-    scan = subprocess.run(
-        ['ssh-keyscan', '-T', '8', '-t', 'ed25519,ecdsa,rsa', '-p', str(port), host],
-        capture_output=True, text=True, timeout=30,
-    )
-    for line in scan.stdout.splitlines():
-        if line.startswith('#'):
-            continue
-        _, kind, encoded = line.split()[:3]
+    # TS3 может ждать приветствия клиента раньше своего, поэтому используем
+    # обычный обмен OpenSSH. До сверки ключа не отправляем данные для входа.
+    with tempfile.TemporaryDirectory() as directory:
+        capture = Path(directory, 'capture')
+        capture.write_text(
+            '#!/bin/sh\nif [ "$1" = HOSTNAME ]; then printf "%s %s\\n" "$2" "$3" > public_key; fi\n',
+            encoding='ascii',
+        )
+        capture.chmod(0o700)
+        subprocess.run(
+            ['ssh', '-F', '/dev/null', '-T', '-o', 'ConnectTimeout=12',
+             '-o', 'BatchMode=yes', '-o', 'PreferredAuthentications=none',
+             '-o', 'StrictHostKeyChecking=yes', '-o', 'UserKnownHostsFile=/dev/null',
+             '-o', 'GlobalKnownHostsFile=/dev/null',
+             '-o', f'KnownHostsCommand={capture} %I %t %K',
+             '-p', str(port), '--', host],
+            cwd=directory, stdin=subprocess.DEVNULL, capture_output=True, timeout=20,
+        )
+        public = Path(directory, 'public_key')
+        if not public.is_file():
+            raise ConnectionError('Не удалось получить ключ SSH. Проверьте адрес и порт ServerQuery.')
+        kind, encoded = public.read_text(encoding='ascii').split()
         digest = hashlib.sha256(base64.b64decode(encoded, validate=True)).digest()
         return {
             'key': f'{kind} {encoded}',
             'fingerprint': 'SHA256:' + base64.b64encode(digest).decode().rstrip('='),
         }
-    raise ConnectionError('Не удалось получить ключ SSH. Проверьте адрес и порт ServerQuery.')
 
 
 class SSHQuery(ServerQuery):

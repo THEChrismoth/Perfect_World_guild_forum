@@ -1,3 +1,4 @@
+from pathlib import Path
 from unittest import TestCase
 from unittest.mock import Mock, patch
 
@@ -90,7 +91,15 @@ class ExternalTests(TestCase):
         self.query.command.assert_called_once_with('use', port=9988)
 
     def test_ssh_pin_and_password(self):
-        with patch('tsbot.ssh.subprocess.run', return_value=Mock(stdout='host ssh-ed25519 YWJj')):
+        def capture(command, **kwargs):
+            self.assertEqual(command[0], 'ssh')
+            self.assertIn('PreferredAuthentications=none', command)
+            self.assertIn('BatchMode=yes', command)
+            self.assertIn('StrictHostKeyChecking=yes', command)
+            self.assertTrue(any('KnownHostsCommand=' in arg and '%I %t %K' in arg for arg in command))
+            Path(kwargs['cwd'], 'public_key').write_text('ssh-ed25519 YWJj\n', encoding='ascii')
+
+        with patch('tsbot.ssh.subprocess.run', side_effect=capture):
             key = scan_key('example.org', 10022)
         self.assertEqual(key['fingerprint'], 'SHA256:ungWv48Bz+pBQUDeXa4iI7ADYaOWF3qctBD/YfIAFa0')
         with patch('tsbot.ssh.subprocess.Popen') as popen, patch.object(SSHQuery, 'command'):
@@ -100,3 +109,7 @@ class ExternalTests(TestCase):
         command = popen.call_args.args[0]
         self.assertIn('StrictHostKeyChecking=yes', command)
         self.assertNotIn('test-password', command)
+
+    def test_ssh_missing_key_stops_before_login(self):
+        with patch('tsbot.ssh.subprocess.run'), self.assertRaises(ConnectionError):
+            scan_key('example.org', 10022)
