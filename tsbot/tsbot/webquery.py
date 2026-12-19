@@ -5,7 +5,13 @@ import json
 import time
 from urllib.parse import urlencode
 
-from .query import COMMAND_DELAY, QueryError, ServerQuery
+from .query import COMMAND_DELAY, FLOOD_ERROR, FLOOD_RETRIES, QueryError, ServerQuery
+
+OUT_OF_SCOPE = 5120
+READ_NOTICE = (
+    'WebQuery ограничен чтением. Доступна явка игроков с подтверждённым TS3 ID. '
+    'Для привязки новых игроков, групп и комнат нужен ключ manage.'
+)
 
 
 class WebQuery(ServerQuery):
@@ -30,18 +36,38 @@ class WebQuery(ServerQuery):
         if flags:
             path += '?' + urlencode(dict.fromkeys(flags, ''))
         body = [{**params, **item} for item in items] if items else params
+        for attempt in range(FLOOD_RETRIES + 1):
+            try:
+                return self._post(cmd, path, body)
+            except QueryError as error:
+                if error.error_id != FLOOD_ERROR or attempt == FLOOD_RETRIES:
+                    raise
+                time.sleep(3.5)
+
+    def _post(self, cmd, path, body):
+        """Отправить один запрос без повторов при потере ответа."""
         time.sleep(COMMAND_DELAY)
         try:
             self.http.request('POST', path, json.dumps(body), self.headers)
             response = self.http.getresponse()
             raw = response.read()
+            if response.status in (401, 403):
+                try:
+                    status = json.loads(raw)['status']
+                    if int(status['code']) == OUT_OF_SCOPE:
+                        raise QueryError(OUT_OF_SCOPE, f'WebQuery {cmd}: {READ_NOTICE}')
+                except (KeyError, ValueError, TypeError):
+                    pass
+                raise ConnectionError(
+                    f'WebQuery {cmd}: HTTP {response.status}. Проверьте API-ключ и его права.'
+                )
             if response.status != 200:
                 raise ConnectionError(f'WebQuery {cmd}: HTTP {response.status}')
             data = json.loads(raw)
             code = int(data['status']['code'])
             if code:
                 raise QueryError(code, f"{cmd}: {data['status'].get('message', 'ошибка')}")
-            if cmd in ('clientlist', 'serverinfo', 'channellist') and not data.get('body'):
+            if cmd in ('clientlist', 'serverinfo', 'channellist', 'whoami') and not data.get('body'):
                 raise ConnectionError(f'Пустой ответ WebQuery на {cmd}')
             return [{k: str(v) for k, v in row.items()} for row in data.get('body') or []]
         except (http.client.HTTPException, ValueError, KeyError, TypeError, AttributeError):

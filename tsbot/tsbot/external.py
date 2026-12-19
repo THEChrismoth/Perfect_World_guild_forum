@@ -11,22 +11,37 @@ from .query import QueryError, connect
 from .ssh import SSHQuery, scan_key
 from .tree import attendance_channels, channel_paths
 from .voice import VoiceQuery
-from .webquery import WebQuery
+from .webquery import OUT_OF_SCOPE, READ_NOTICE, WebQuery
 
 
-def inspect_server(query, config):
+def server_info(query, config):
+    """Получить UID через whoami, если область ключа WebQuery исключает serverinfo."""
+    try:
+        return query.command('serverinfo')[0]
+    except QueryError as error:
+        if config.get('protocol') != 'web' or error.error_id != OUT_OF_SCOPE:
+            raise
+    return dict(query.command('whoami')[0], read_only=True)
+
+
+def inspect_server(query, config, *, info=None):
     """Проверить сервер, выбранные каналы и права без записи на сервер."""
     client = config.get('protocol') in ('client', 'voice')
     if client:
         uid = query.identity
     else:
-        info = query.command('serverinfo')[0]
-        uid = info['virtualserver_unique_identifier']
+        if info is None:
+            info = server_info(query, config)
+        uid = info.get('virtualserver_unique_identifier')
     if not uid or config.get('server_uid', uid) != uid:
         raise ValueError('Изменился виртуальный сервер TeamSpeak')
     rows = query.command('channellist')
     channels = channel_paths(rows)
     result = {'server_uid': uid, 'paths': channels}
+    if not client and info.get('read_only'):
+        if any(config.get(key) for key in ('manage', 'rooms', 'classes', 'guild_icon')):
+            raise ValueError(READ_NOTICE)
+        result['warning'] = READ_NOTICE
     if 'channels' in config and (
         not config['channels'] or not set(config['channels']).issubset(channels)
     ):
@@ -42,6 +57,8 @@ def inspect_server(query, config):
         info = query.command('serverinfo')[0]
     else:
         query.command('clientlist', '-uid')
+        if info.get('read_only'):
+            return result
         message = query.command('permget', permsid='i_client_private_textmessage_power')
         if not message or int(message[0]['permvalue']) <= 0:
             raise ValueError('Для подтверждения TS3 ID требуется i_client_private_textmessage_power выше 0')
@@ -136,7 +153,9 @@ def list_servers(query):
     try:
         rows = query.list('serverlist')
     except QueryError as error:
-        if error.error_id != 2568:
+        if error.error_id != 2568 and not (
+            isinstance(query, WebQuery) and error.error_id == OUT_OF_SCOPE
+        ):
             raise
         return []
     return [

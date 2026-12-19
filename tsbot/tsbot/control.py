@@ -4,7 +4,7 @@ import os
 import time
 
 from .classes import ClassSync
-from .external import inspect_server
+from .external import inspect_server, server_info
 from .query import QueryError
 from .tree import channel_paths, find_channel
 
@@ -38,7 +38,7 @@ class Controller:
         client = protocol in ('voice', 'client')
         report.update(protocol=protocol, nickname=config.get('nickname') or config.get('login')
                       or os.getenv('BOT_NICKNAME', 'Бот гильдии'))
-        info = query.command('serverinfo')[0]
+        info = server_info(query, config)
         if info['virtualserver_unique_identifier'] != bot.default_guild['server_uid']:
             raise ConnectionError('Изменился сервер TeamSpeak')
         rows = query.command('channellist')
@@ -56,7 +56,9 @@ class Controller:
         report['defaults'] = defaults
         chosen = {**defaults, **options}
         try:
-            groups = selectable_groups(query, info['virtualserver_default_server_group'])
+            groups = {} if info.get('read_only') else selectable_groups(
+                query, info['virtualserver_default_server_group']
+            )
         except QueryError as error:
             groups = {}
             report['warning'] = str(error)
@@ -72,7 +74,7 @@ class Controller:
             report['missing'] = [r['cid'] for r in subscriptions if r.get('channel_flag_are_subscribed') != '1']
         if chosen.get('guild_icon') and protocol == 'client':
             raise ValueError('ClientQuery не поддерживает загрузку иконок')
-        if chosen['manage'] or chosen['rooms'] or chosen.get('guild_icon'):
+        if not info.get('read_only') and (chosen['manage'] or chosen['rooms'] or chosen.get('guild_icon')):
             if chosen['sgid'] not in groups:
                 raise ValueError('Выберите доступную группу участников без административных прав')
         config.update(chosen)
@@ -80,7 +82,9 @@ class Controller:
             config.pop('channels', None)
         if not config.get('manage') and not config.get('rooms'):
             config.pop('sgid', None)
-        result = inspect_server(query, config)
+        result = inspect_server(query, config, info=info)
+        if result.get('warning'):
+            report['warning'] = result['warning']
         if protocol == 'voice':
             warning = query.apply_home(chosen.get('home_channel', ''), channels, retry=action == 'save')
             if warning:

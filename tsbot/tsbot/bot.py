@@ -98,7 +98,7 @@ class Bot:
             return self.query.online_clients()
         clients = self.query.command('clientlist', '-uid')
         if self.config.get('protocol') == 'web':
-            info = self.query.command('serverinfo')[0]
+            info = self.query.command('whoami')[0]
             if info.get('virtualserver_unique_identifier') != self.config['server_uid']:
                 raise ConnectionError('Изменился сервер WebQuery')
             if any('client_type' not in c or not c.get('client_unique_identifier') for c in clients):

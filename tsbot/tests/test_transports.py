@@ -3,7 +3,8 @@ from unittest import TestCase
 from unittest.mock import Mock, patch
 
 from tsbot.bot import Bot
-from tsbot.external import login, open_external
+from tsbot.control import Controller
+from tsbot.external import login, open_external, probe
 from tsbot.query import QueryError
 
 
@@ -11,6 +12,72 @@ class TransportTests(TestCase):
     def setUp(self):
         self.config = dict(host='example.org', port=10443, api_key='SECRET', manage=False,
                            protocol='web', channels=['1'])
+
+    @patch('tsbot.webquery.time.sleep')
+    @patch('tsbot.webquery.http.client.HTTPSConnection')
+    def test_read_key_tracks_only_verified_players_by_port(self, connection, sleep):
+        http = connection.return_value
+        response = http.getresponse.return_value
+        rows = {
+            'whoami': {'virtualserver_unique_identifier': 'abc'},
+            'channellist': {'cid': '1', 'pid': '0', 'channel_name': 'Guild'},
+            'clientlist': {'cid': '1', 'client_type': '0', 'client_nickname': 'Bob',
+                           'client_unique_identifier': 'uid'},
+        }
+
+        def answer(method, path, body, headers):
+            cmd = path.split('?')[0].split('/')[-1]
+            if cmd in ('serverlist', 'serverinfo'):
+                response.status = 401
+                response.read.return_value = b'{"status":{"code":5120}}'
+            else:
+                self.assertTrue(path.startswith('/byport/9987/'))
+                response.status = 200
+                response.read.return_value = json.dumps(
+                    dict(body=[rows[cmd]], status=dict(code=0))
+                ).encode()
+
+        http.request.side_effect = answer
+        self.assertEqual(probe(dict(self.config, action='list')), {'servers': []})
+        config = dict(self.config, voice_port=9987, server_uid='abc')
+        bot = Bot(None, Mock(), config, guild=config)
+        bot.query = open_external(config)
+        report = {}
+        Controller(bot).inspect({}, '', report)
+        self.assertIn('manage', report['warning'])
+        self.assertEqual(bot.presence_snapshot(), [dict(uid='uid', nickname='Bob', path=['Guild'])])
+        for key in ('manage', 'rooms', 'classes', 'guild_icon'):
+            with self.assertRaisesRegex(ValueError, 'manage'):
+                probe({**config, key: True})
+        rows['whoami']['virtualserver_unique_identifier'] = 'other'
+        with self.assertRaises(ConnectionError):
+            bot.presence_snapshot()
+        with self.assertRaises(ValueError):
+            probe(config)
+
+    @patch('tsbot.webquery.time.sleep')
+    @patch('tsbot.webquery.http.client.HTTPSConnection')
+    def test_invalid_key_never_falls_back_to_port(self, connection, sleep):
+        response = connection.return_value.getresponse.return_value
+        response.status = 401
+        for raw in (b'{"status":{"code":2568}}', b'Unauthorized'):
+            response.read.return_value = raw
+            with self.assertRaisesRegex(ConnectionError, '401'):
+                probe(dict(self.config, action='list'))
+
+    @patch('tsbot.webquery.time.sleep')
+    @patch('tsbot.webquery.http.client.HTTPSConnection')
+    def test_retry_only_when_server_rejects_request_for_flooding(self, connection, sleep):
+        http = connection.return_value
+        response = http.getresponse.return_value
+        response.status = 200
+        response.read.side_effect = [b'{"status":{"code":524}}', b'{"status":{"code":0}}', TimeoutError()]
+        query = login(dict(self.config, sid=1))
+        self.assertEqual(query.command('sendtextmessage'), [])
+        self.assertEqual(http.request.call_count, 2)
+        with self.assertRaises(TimeoutError):
+            query.command('sendtextmessage')
+        self.assertEqual(http.request.call_count, 3)
 
     @patch('tsbot.webquery.time.sleep')
     @patch('tsbot.webquery.http.client.HTTPSConnection')

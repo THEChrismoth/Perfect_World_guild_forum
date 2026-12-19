@@ -407,6 +407,8 @@ def cmd_ts_check(args):
         if config.get('protocol') == 'voice':
             return check_voice_bot('tsbot-external')
         data = probe_ts(config)
+        if data.get('warning'):
+            warn(data['warning'])
         if config.get('protocol') == 'client' and (config['manage'] or config.get('rooms')):
             warn('Проверены команды и чтение данных. Права записи проверяются при выполнении задач.')
         info(f"Каналы явки: {', '.join(config['channels'])}")
@@ -498,6 +500,8 @@ def external_ts():
         warn('Выдайте права отдельной учётной записи бота. Фактические права записи '
              'можно проверить только при выполнении задач.')
     data = probe_ts(config)
+    if data.get('warning'):
+        warn(data['warning'])
     config['server_uid'] = data['server_uid']
     if protocol == 'voice':
         info(f"UID автономного бота: {data['bot_uid']}. Выдайте ему права подписки на каналы и личных сообщений.")
