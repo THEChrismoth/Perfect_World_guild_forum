@@ -134,7 +134,7 @@ class TeamSpeakTests(TestCase):
 
     def test_voice_addresses(self):
         for address, expected in [
-            ('storm-pw', ('storm-pw', 9987, False)),
+            ('example-pw', ('example-pw', 9987, False)),
             ('ts.example.org:9999', ('ts.example.org', 9999, True)),
             ('192.0.2.10', ('192.0.2.10', 9987, False)),
             ('192.0.2.10:9999', ('192.0.2.10', 9999, True)),
@@ -150,11 +150,11 @@ class TeamSpeakTests(TestCase):
         data = dict(server_uid='server', bot_uid='bot', paths={'1': ['Guild']})
         with patch.object(guild.sys.stdin, 'isatty', return_value=True), patch.object(
             guild, 'external_ts', external_ts
-        ), patch('builtins.input', side_effect=['5', 'storm-pw', '', 'n', 'n', '1', '']), patch.object(
+        ), patch('builtins.input', side_effect=['5', 'example-pw', '', 'n', 'n', '1', '']), patch.object(
             guild.getpass, 'getpass', return_value=''
         ) as password, patch.object(guild, 'probe_ts', side_effect=[{'identity': 'secret'}, data, data]) as probe:
             values = guild.ts_values('external', {})
-            self.assertEqual(values['TS_VOICE_ADDRESS'], 'storm-pw')
+            self.assertEqual(values['TS_VOICE_ADDRESS'], 'example-pw')
             config = probe.call_args.args[0]
             self.assertTrue(config['nickname_lookup'])
             self.assertEqual(config['port'], 9987)
