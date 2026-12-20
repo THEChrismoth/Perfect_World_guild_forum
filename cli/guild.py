@@ -442,6 +442,42 @@ def voice_identity(host, port):
     return path.read_text(encoding='utf-8')
 
 
+def parse_voice_address(address):
+    """Разобрать имя TS3, домен или IP с необязательным голосовым портом."""
+    if len(address) > 200:
+        raise ValueError('Адрес слишком длинный')
+    port = None
+    if address.startswith('['):
+        match = re.fullmatch(r'\[([^\]]+)\](?::(.*))?', address)
+        if not match:
+            raise ValueError('Для IPv6 с портом используйте [адрес]:порт')
+        host, port = match.groups()
+        ipaddress.IPv6Address(host)
+    elif address.count(':') > 1:
+        host = address
+        ipaddress.IPv6Address(host)
+    else:
+        host, sep, suffix = address.partition(':')
+        port = suffix if sep else None
+        if not re.fullmatch(r'[\w-]+(?:\.[\w-]+)*\.?', host) or host.startswith('-'):
+            raise ValueError('Укажите имя TeamSpeak, домен или IP без ссылки')
+        if re.fullmatch(r'[0-9.]+', host) and '.' in host:
+            ipaddress.IPv4Address(host)
+    if port is not None and validate_port(port):
+        raise ValueError('Укажите порт от 1 до 65535 после двоеточия')
+    return host, int(port) if port else TS_PORT, port is not None
+
+
+def validate_voice_address(address):
+    """Проверить адрес до запроса пароля."""
+    try:
+        parse_voice_address(address)
+    except ipaddress.AddressValueError:
+        return 'Проверьте IP. Для IPv6 с портом используйте [адрес]:порт'
+    except ValueError as error:
+        return str(error)
+
+
 def external_ts():
     """Запросить параметры и проверить выбранные объекты на внешнем сервере."""
     if not sys.stdin.isatty():
@@ -455,7 +491,7 @@ def external_ts():
     choice = ask('Подключение бота', default='1',
                  validate=lambda x: None if x in methods else 'Выберите способ от 1 до 5')
     protocol = methods[choice]
-    default = {'ssh': '10022', 'raw': '10011', 'web': '10443', 'client': '25639', 'voice': '9987'}[protocol]
+    default = {'ssh': '10022', 'raw': '10011', 'web': '10443', 'client': '25639'}.get(protocol)
     if protocol == 'client':
         info('Оставьте в клиенте TS3 одну вкладку с нужным сервером. Включите ClientQuery, '
              'подпишитесь на каналы и укажите адрес плагина, доступный из Docker.')
@@ -466,9 +502,14 @@ def external_ts():
         if not tls:
             warn('HTTP передаёт ключ открытым текстом. Используйте только в защищённой сети.')
             default = '10080'
-    host = ask('Хост подключения бота', validate=lambda x: None
-               if re.fullmatch(r'[\w:][\w.:-]*', x) else 'Укажите имя хоста или IP без порта')
-    port = int(ask('Порт подключения бота', default=default, validate=validate_port))
+    if protocol == 'voice':
+        address = ask('Адрес TS3 (имя, домен или IP, порт необязателен, например ts.example.org:9999)',
+                      validate=validate_voice_address)
+        host, port, direct = parse_voice_address(address)
+    else:
+        host = ask('Хост подключения бота', validate=lambda x: None
+                   if re.fullmatch(r'[\w:][\w.:-]*', x) else 'Укажите имя хоста или IP без порта')
+        port = int(ask('Порт подключения бота', default=default, validate=validate_port))
     config = {'host': host, 'port': port, 'protocol': protocol}
     if protocol == 'web':
         config['tls'] = tls
@@ -479,8 +520,12 @@ def external_ts():
             raise GuildError('Ключ SSH не подтверждён')
         config['ssh_key'] = key['key']
     if protocol == 'voice':
+        config['direct'] = direct
+        if not direct and '.' not in host and ':' not in host and host.lower() != 'localhost':
+            info('Короткое имя будет проверено через myTeamSpeak. Для локального хоста укажите порт.')
+            config['nickname_lookup'] = True
         config['nickname'] = ask('Ник автономного бота', default='ClanerBot')
-        config['voice_password'] = getpass.getpass('Пароль сервера TS3 (Enter, если нет): ')
+        config['voice_password'] = getpass.getpass('Пароль сервера TS3 (ввод скрыт, Enter — без пароля): ')
         config['identity'] = voice_identity(host, port)
     elif protocol in ('web', 'client'):
         source = 'WebQuery сервера' if protocol == 'web' else 'плагина ClientQuery'
@@ -554,8 +599,15 @@ def ts_values(mode, env):
             values['TS3_SERVERADMIN_PASSWORD'] = secrets.token_hex(16)
     elif mode == 'external':
         config = external_ts()
+        public_address = None
+        if config.get('protocol') == 'voice':
+            public_address = config['host']
+            if config.get('direct'):
+                if ':' in public_address:
+                    public_address = f'[{public_address}]'
+                public_address += f":{config['port']}"
         values['TS_VOICE_ADDRESS'] = ask(
-            'Адрес для игроков (домен или IP, при необходимости с портом)',
+            'Адрес для игроков', default=public_address,
             validate=lambda x: None if re.fullmatch(r'[\w.\-:\[\]]{1,200}', x) else 'Проверьте адрес',
         )
         values['TS_SERVER_KEY'] = hashlib.sha256(config['server_uid'].encode()).hexdigest()

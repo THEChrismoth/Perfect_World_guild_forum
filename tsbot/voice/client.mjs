@@ -14,7 +14,7 @@ async function start(cfg) {
   if (cfg.action === 'identity') return { identity: (await generateIdentity(10)).export() }
   const host = cfg.host.includes(':') ? '[' + cfg.host + ']' : cfg.host
   client = new Client(parseIdentity(cfg.identity), host + ':' + cfg.port, cfg.nickname, {
-    resolver: createResolver(),
+    resolver: createResolver(cfg),
     serverPassword: cfg.voice_password || undefined,
   })
   client.on('channelSubscribed', e => subscriptions.add(e.channelID))
