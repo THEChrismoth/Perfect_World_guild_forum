@@ -296,12 +296,18 @@ def build_site(*options, revision=None, check=True):
 
 
 TS_PROFILES = {'builtin': 'teamspeak', 'external': 'ts-external', 'off': ''}
+TS_SERVICES = {'builtin': ('tsbot', 'teamspeak'), 'external': ('tsbot-external',)}
 TS_NAMES = {'builtin': 'встроенный сервер', 'external': 'внешний TS3', 'off': 'отключено'}
+
+
+def compose_profiles(env):
+    """Получить профили Compose без кавычек и пробелов."""
+    return [p.strip() for p in env.get('COMPOSE_PROFILES', '').strip('"\'').split(',') if p.strip()]
 
 
 def current_ts(env):
     """Определить режим в том числе для установок до появления TS_MODE."""
-    profiles = [p.strip() for p in env.get('COMPOSE_PROFILES', '').strip('"\'').split(',')]
+    profiles = compose_profiles(env)
     return next((mode for mode, profile in TS_PROFILES.items() if profile and profile in profiles), 'off')
 
 
@@ -627,10 +633,7 @@ def validate_port(value):
 
 def ts_values(mode, env):
     """Подготовить профиль Compose и отдельные настройки бота."""
-    profiles = [
-        p.strip() for p in env.get('COMPOSE_PROFILES', '').strip('"\'').split(',')
-        if p.strip() not in TS_PROFILES.values()
-    ]
+    profiles = [p for p in compose_profiles(env) if p not in TS_PROFILES.values()]
     if TS_PROFILES[mode]:
         profiles.append(TS_PROFILES[mode])
     values = {
@@ -692,36 +695,106 @@ def switch_ts(mode, revision):
     replace_env(('\n'.join(lines) + '\n').encode())
     try:
         build_site(revision=revision)
-        if mode == 'external':
-            require_external_ready()
+        require_ts_ready(mode)
     except (SystemExit, Exception, KeyboardInterrupt):
         replace_env(original)
         DEPLOYED_REVISION.unlink(missing_ok=True)
-        compose('up', '-d', check=False)
+        warn('Не удалось переключить TeamSpeak. Восстанавливаю прежний режим.')
+        restored = compose('up', '-d', check=False)
         if mode != old and mode != 'off':
-            remove_ts(mode, check=False)
+            remove_ts(mode)
+        if restored.returncode:
+            raise GuildError('Восстановлен .env, но прежние сервисы не запустились. Проверьте guild status.')
+        require_ts_ready(old)
         if values['TS_CONFIG_FILE']:
             (ROOT / 'secrets' / values['TS_CONFIG_FILE']).unlink(missing_ok=True)
+        info(f'Восстановлен прежний режим TeamSpeak — {TS_NAMES[old]}')
         raise
-    if old != mode and old != 'off':
-        remove_ts(old)
+    for previous in inactive_ts_modes(mode):
+        remove_ts(previous)
+    info(f'TeamSpeak — {TS_NAMES[mode]}. Настройки применены.')
     filename = env.get('TS_CONFIG_FILE', '')
     if re.fullmatch(r'ts-[a-f0-9]{24}\.json', filename):
         (ROOT / 'secrets' / filename).unlink(missing_ok=True)
 
 
-def remove_ts(mode, check=True):
-    services = ['tsbot', 'teamspeak'] if mode == 'builtin' else ['tsbot-external']
-    compose('--profile', TS_PROFILES[mode], 'rm', '-sf', *services, check=check)
+def remove_ts(mode):
+    """Удалить только контейнеры выбранного профиля, оставив том TeamSpeak."""
+    services = TS_SERVICES[mode]
+    result = compose('--profile', TS_PROFILES[mode], 'rm', '-sf', *services, check=False)
+    if result.returncode or ts_services().intersection(services):
+        raise GuildError(f'Не удалось убрать контейнеры {", ".join(services)}. Повторите guild update.')
 
 
-def require_external_ready():
+def ts_services():
+    """Найти контейнеры текущего проекта, включая остановленные и неактивные профили."""
+    result = compose('--profile', 'teamspeak', '--profile', 'ts-external', 'ps', '--all',
+                     '--format', '{{.Service}}', capture=True)
+    return set(result.stdout.split())
+
+
+def inactive_ts_modes(mode):
+    """Найти лишние контейнеры по именам сервисов в текущем проекте."""
+    services = ts_services()
+    return [key for key, names in TS_SERVICES.items() if key != mode and services.intersection(names)]
+
+
+def require_ts_ready(mode):
+    """Сверить режим сайта и дождаться нового авторизованного опроса от выбранного бота."""
+    expected = read_env().get('TS_SERVER_KEY', mode)
+    probe = (
+        "import os,sys; "
+        "sys.exit((os.getenv('TS_MODE','builtin'),os.getenv('TS_SERVER_KEY','builtin')) != tuple(sys.argv[1:]))"
+    )
+    if compose('exec', '-T', 'web', 'python', '-c', probe, mode, expected,
+               capture=True, check=False).returncode:
+        raise GuildError('Не удалось подтвердить режим TeamSpeak и сервер в контейнере web.')
+    if mode == 'off':
+        return
+    service = TS_SERVICES[mode][0]
+    first = None
+
     def ready():
-        return compose('exec', '-T', 'tsbot-external', 'test', '-f', '/tmp/connected',
-                       capture=True, check=False).returncode == 0
+        nonlocal first
+        result = compose('exec', '-T', service, 'python', '-c',
+                         'import os; print(os.stat("/tmp/connected").st_mtime_ns)',
+                         capture=True, check=False)
+        if result.returncode or not result.stdout.strip().isdigit():
+            return False
+        stamp = int(result.stdout)
+        if first is None:
+            first = stamp
+        return stamp > first
 
-    if not wait('Внешний TeamSpeak и связь с сайтом', ready, 120):
-        raise GuildError('Бот не подключился. Проверьте guild logs tsbot-external.')
+    if not wait('Связь бота с TeamSpeak и сайтом', ready, 120):
+        logs = compose('logs', '--tail', '30', service, capture=True, check=False)
+        if 'Сайт ответил 403' in logs.stdout:
+            raise GuildError(f'Сайт отклонил авторизацию {service} (HTTP 403). Проверьте токен бота.')
+        raise GuildError(f'Бот {service} не подтвердил связь с сайтом и TeamSpeak за 2 минуты.')
+
+
+def ts_mode_matches(env, mode):
+    """Сверить режим с активными профилями TeamSpeak."""
+    active = set(compose_profiles(env)).intersection(TS_PROFILES.values())
+    return env.get('TS_MODE', mode) == mode and active == ({TS_PROFILES[mode]} if mode != 'off' else set())
+
+
+def reconcile_ts():
+    """Убрать оставшиеся после прерванного переключения контейнеры только при рабочем режиме."""
+    if not ENV_FILE.exists():
+        return
+    env = read_env()
+    mode = current_ts(env)
+    if not env.get('TS_MODE'):
+        return
+    if not ts_mode_matches(env, mode):
+        raise GuildError('Режим TeamSpeak и профили Compose расходятся. Выберите режим в guild update.')
+    stale = inactive_ts_modes(mode)
+    if stale:
+        warn('Обнаружены контейнеры прежнего режима TeamSpeak. Проверяю действующее подключение.')
+        require_ts_ready(mode)
+        for previous in stale:
+            remove_ts(previous)
 
 
 def cmd_update(args):
@@ -761,15 +834,17 @@ def cmd_update(args):
     ensure_push_defaults()
     mode = None
     if getattr(args, 'ts_mode', None) or (sys.stdin.isatty() and ENV_FILE.exists()):
-        current = current_ts(read_env())
+        env = read_env()
+        current = current_ts(env)
         mode = choose_ts(args, current)
-        if mode == current and mode != 'external':
+        if mode == current and mode != 'external' and ts_mode_matches(env, current):
             mode = None
     try:
         deployed = DEPLOYED_REVISION.read_bytes().strip()
     except FileNotFoundError:
         deployed = None
     if not mode and before == after and not args.force and deployed == after.encode('ascii'):
+        reconcile_ts()
         info(
             f'Установлена последняя версия ({version_string()}). Пересобрать всё равно: guild update --force'
         )
@@ -785,6 +860,7 @@ def cmd_update(args):
         switch_ts(mode, after)
     else:
         build_site('--remove-orphans', revision=after)
+        reconcile_ts()
     info('Удаляю старые образы')
     run('docker', 'image', 'prune', '-f', check=False, capture=True)
     info(f'Готово, версия {version_string()}')
@@ -1427,7 +1503,7 @@ def finish_setup(state):
         )
     mode = current_ts(read_env())
     if mode == 'external':
-        require_external_ready()
+        require_ts_ready(mode)
     password = secrets.token_urlsafe(18)
     result = compose(
         'exec',
