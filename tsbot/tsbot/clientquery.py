@@ -20,6 +20,14 @@ WRITES = {'servergroupaddclient', 'servergroupdelclient', 'channelcreate', 'chan
           'channeladdperm', 'setclientchannelgroup', 'channeledit'}
 
 
+class SubscriptionError(ConnectionError):
+    """Сообщить об отсутствии подписки на канал явки."""
+
+    def __init__(self, missing):
+        self.missing = missing
+        super().__init__('Нет подписки на каналы TS3: ' + ', '.join(missing))
+
+
 class ClientQuery(ServerQuery):
     def __init__(self, config):
         self.event = None
@@ -193,9 +201,11 @@ class ClientQuery(ServerQuery):
 
     def check_subscriptions(self, channels):
         """Проверить подписку на каждый канал явки, включая вложенные."""
-        for row in self.variables('channel', channels, 'channel_flag_are_subscribed'):
-            if row.get('channel_flag_are_subscribed') != '1':
-                raise ConnectionError(f"Подпишитесь в TS3 на канал {row['cid']}")
+        rows = self.variables('channel', channels, 'channel_flag_are_subscribed')
+        subscribed = {row['cid'] for row in rows if row.get('channel_flag_are_subscribed') == '1'}
+        missing = sorted(set(channels) - subscribed)
+        if missing:
+            raise SubscriptionError(missing)
 
     def variables(self, kind, ids, properties):
         """Прочитать свойства объектов порциями и исключить неполные ответы."""

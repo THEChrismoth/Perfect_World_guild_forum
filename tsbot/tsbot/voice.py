@@ -48,6 +48,8 @@ class VoiceQuery(ClientQuery):
                 raise QueryError(code, 'Ник уже занят. Дождитесь выхода прежнего клиента TS3')
             if code == 1028:
                 raise QueryError(code, 'Неверный пароль сервера TS3')
+            if code == 2568 and data.get('cmd') == 'servergrouplist':
+                raise QueryError(code, 'Разрешите просмотр списка серверных групп (servergrouplist)')
             raise QueryError(code, f"TS3: ошибка команды {data.get('cmd', 'подключения')}")
         return response['result']
 

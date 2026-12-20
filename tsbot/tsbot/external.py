@@ -6,7 +6,7 @@ import subprocess
 import sys
 from contextlib import closing
 
-from .clientquery import ClientQuery
+from .clientquery import ClientQuery, SubscriptionError
 from .query import QueryError, connect
 from .ssh import SSHQuery, scan_key
 from .tree import attendance_channels, channel_paths
@@ -51,7 +51,11 @@ def inspect_server(query, config, *, info=None):
             result['bot_uid'] = query.info['uid']
         query.online_clients()
         if 'channels' in config:
-            query.check_subscriptions(attendance_channels(rows, config['channels']))
+            try:
+                query.check_subscriptions(attendance_channels(rows, config['channels']))
+            except SubscriptionError as error:
+                error.paths = channels
+                raise
         if not config['manage'] and not config.get('rooms'):
             return result
         info = query.command('serverinfo')[0]
@@ -183,7 +187,38 @@ def open_external(config):
         raise
 
 
-def probe(data):
+def inspect_voice(query, data):
+    """Повторять проверку после выдачи прав без выхода из TeamSpeak."""
+    refresh = False
+    while True:
+        try:
+            if refresh:
+                query.command('subscribe')
+            result = inspect_server(query, data)
+            if 'channels' in data:
+                return result
+            data['server_uid'] = result['server_uid']
+            request = dict(select=result)
+        except QueryError as error:
+            if error.error_id != 2568:
+                raise
+            request = dict(permission_error=f'Недостаточно прав. {error}', bot_uid=query.info['uid'])
+        except SubscriptionError as error:
+            request = dict(permission_error='Нет подписки на каналы явки. Выдайте права и нажмите Enter '
+                                            'для повторной проверки или измените выбор.',
+                           bot_uid=query.info['uid'], paths=error.paths, missing=error.missing)
+            refresh = True
+        print(json.dumps(request), flush=True)
+        line = sys.stdin.readline()
+        if not line:
+            raise SystemExit(1)
+        reply = json.loads(line)
+        for key in ('channels', 'parent', 'sgid'):
+            if key in reply:
+                data[key] = reply[key]
+
+
+def probe(data, *, interactive=False):
     if data.get('action') == 'key':
         return scan_key(data['host'], data['port'])
     with closing(login(data)) as connection:
@@ -191,6 +226,8 @@ def probe(data):
             return connection.info
         if data.get('action') == 'list':
             return {'servers': list_servers(connection)}
+        if interactive and data.get('protocol') == 'voice':
+            return inspect_voice(connection, data)
         return inspect_server(connection, data)
 
 
@@ -200,8 +237,10 @@ if __name__ == '__main__':
             data = dict(host=os.getenv('TS3_HOST', 'teamspeak'), port=10011, sid=1,
                         login='serveradmin', password=os.environ['TS3_SERVERADMIN_PASSWORD'],
                         manage=False)
+        elif '--interactive' in sys.argv:
+            data = json.loads(sys.stdin.readline())
         else:
             data = json.load(sys.stdin)
-        print(json.dumps(probe(data)))
+        print(json.dumps(probe(data, interactive='--interactive' in sys.argv)))
     except (OSError, QueryError, ValueError, KeyError, IndexError, subprocess.TimeoutExpired) as error:
         raise SystemExit(f'Проверка TeamSpeak не пройдена: {error}')
