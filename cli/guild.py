@@ -333,6 +333,42 @@ def choose_ts(args, current=None):
     return choices.get(answer)
 
 
+def probe_voice(command, config):
+    """Дождаться выдачи прав, сохраняя голосовое подключение внутри контейнера."""
+    with subprocess.Popen(
+        [*command, '--interactive'], cwd=ROOT, stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE, encoding='utf-8',
+    ) as process:
+        with process.stdin as requests:
+            requests.write(json.dumps(config) + '\n')
+            requests.flush()
+            for line in process.stdout:
+                result = json.loads(line)
+                if 'select' in result:
+                    select_ts_options(config, result['select'])
+                    reply = {k: config[k] for k in ('channels', 'parent', 'sgid') if k in config}
+                elif 'permission_error' in result:
+                    info('Бот подключён к TeamSpeak и остаётся онлайн.')
+                    info(f"Ник бота: {config['nickname']}  UID: {result['bot_uid']}")
+                    warn(result['permission_error'])
+                    reply = {}
+                    if 'paths' in result:
+                        for cid in result['missing']:
+                            print(f"  {cid} — {' / '.join(result['paths'][cid])}")
+                        if confirm('Изменить выбор каналов явки?', False):
+                            config['channels'] = select_ts_channels(result['paths'])
+                            reply['channels'] = config['channels']
+                    else:
+                        input('Выдайте боту права в TS3 и нажмите Enter для повторной проверки (Ctrl+C — отмена). ')
+                else:
+                    if process.wait() == 0:
+                        return result
+                    break
+                requests.write(json.dumps(reply) + '\n')
+                requests.flush()
+    raise GuildError('Не удалось завершить проверку подключения автономного бота')
+
+
 def probe_ts(config):
     """Проверить подключение из Docker, передав пароль через stdin."""
     if config.get('protocol') in ('ssh', 'voice'):
@@ -341,10 +377,10 @@ def probe_ts(config):
     else:
         image = 'python:3.13-alpine'
         options = ['-v', f'{ROOT / "tsbot"}:/app:ro', '-w', '/app']
-    result = run(
-        'docker', 'run', '--rm', '-i', *options, image, 'python', '-B', '-m', 'tsbot.external',
-        input=json.dumps(config), capture=True, check=False,
-    )
+    command = ['docker', 'run', '--rm', '-i', *options, image, 'python', '-B', '-m', 'tsbot.external']
+    if config.get('protocol') == 'voice' and not config.get('action') and sys.stdin.isatty():
+        return probe_voice(command, config)
+    result = run(*command, input=json.dumps(config), capture=True, check=False)
     if result.returncode:
         raise GuildError(result.stderr.strip() or 'Ошибка проверки TeamSpeak')
     return json.loads(result.stdout)
@@ -545,20 +581,33 @@ def external_ts():
         warn('Выдайте права отдельной учётной записи бота. Фактические права записи '
              'можно проверить только при выполнении задач.')
     data = probe_ts(config)
-    if data.get('warning'):
-        warn(data['warning'])
-    config['server_uid'] = data['server_uid']
-    if protocol == 'voice':
-        info(f"UID автономного бота: {data['bot_uid']}. Выдайте ему права подписки на каналы и личных сообщений.")
-    paths = data['paths']
-    if not paths or (config['manage'] or config['rooms']) and not data['groups']:
-        raise GuildError('Нет доступных каналов или групп')
+    if protocol != 'voice':
+        select_ts_options(config, data)
+        probe_ts(config)
+    return config
+
+
+def select_ts_channels(paths):
+    """Выбрать каналы явки из списка доступных путей."""
     for cid, path in paths.items():
         print(f"  {cid} — {' / '.join(path)}")
     selected = ask('ID каналов явки с подканалами через запятую',
                    validate=lambda x: None if all(i.strip() in paths for i in x.split(','))
                    else 'Выберите ID из списка')
-    config['channels'] = [i.strip() for i in selected.split(',')]
+    return [i.strip() for i in selected.split(',')]
+
+
+def select_ts_options(config, data):
+    """Записать выбранные каналы и группу для окончательной проверки."""
+    if data.get('warning'):
+        warn(data['warning'])
+    config['server_uid'] = data['server_uid']
+    if config['protocol'] == 'voice':
+        info(f"UID автономного бота: {data['bot_uid']}. Выдайте ему права подписки на каналы и личных сообщений.")
+    paths = data['paths']
+    if not paths or (config['manage'] or config['rooms']) and not data['groups']:
+        raise GuildError('Нет доступных каналов или групп')
+    config['channels'] = select_ts_channels(paths)
     if config['rooms']:
         config['parent'] = ask('ID раздела личных комнат',
                                validate=lambda x: None if x in paths else 'Нет такого канала')
@@ -569,8 +618,6 @@ def external_ts():
         question = 'ID группы для выдачи участникам' if config['manage'] else 'ID группы для прав входа в комнаты'
         config['sgid'] = ask(question,
                              validate=lambda x: None if x in data['groups'] else 'Нет такой группы')
-    probe_ts(config)
-    return config
 
 
 def validate_port(value):

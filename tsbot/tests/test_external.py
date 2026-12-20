@@ -1,9 +1,11 @@
+from io import StringIO
 from pathlib import Path
 from unittest import TestCase
 from unittest.mock import Mock, patch
 
 from tsbot.bot import Bot
-from tsbot.external import inspect_server, list_servers, login
+from tsbot.clientquery import SubscriptionError
+from tsbot.external import inspect_server, list_servers, login, probe
 from tsbot.query import QueryError
 from tsbot.ssh import SSHQuery, scan_key
 
@@ -26,6 +28,47 @@ class ExternalTests(TestCase):
             'permget': [{'permsid': 'i_client_private_textmessage_power', 'permvalue': '50'}],
         }
         self.query.command.side_effect = lambda cmd, *args, **kwargs: self.responses[cmd]
+
+    def test_voice_waits_for_group_list_without_relogin(self):
+        self.query.identity = 'abc'
+        self.query.info = {'uid': 'bot-uid'}
+        groups = Mock(side_effect=[QueryError(2568, 'servergrouplist')] * 2 +
+                      [[{'type': '1', 'sgid': '9', 'name': 'Guild'}]] * 2)
+        self.query.command.side_effect = lambda cmd: groups() if cmd == 'servergrouplist' else self.responses[cmd]
+        with patch('tsbot.external.login', return_value=self.query) as connect, patch(
+            'sys.stdin', StringIO('{}\n{}\n{"channels":["1"],"sgid":"9"}\n')
+        ), patch('sys.stdout', new_callable=StringIO) as output:
+            result = probe(dict(protocol='voice', manage=True, rooms=False, identity='secret'), interactive=True)
+        connect.assert_called_once()
+        self.query.close.assert_called_once()
+        self.assertEqual(output.getvalue().count('permission_error'), 2)
+        self.assertIn('bot-uid', output.getvalue())
+        self.assertNotIn('secret', output.getvalue())
+        self.assertEqual(result['groups'], {'9': 'Guild'})
+
+    def test_voice_refreshes_subscriptions(self):
+        self.query.identity = 'abc'
+        self.query.info = {'uid': 'bot'}
+        self.responses['subscribe'] = []
+        self.query.check_subscriptions.side_effect = [SubscriptionError(['2']), None]
+        with patch('tsbot.external.login', return_value=self.query), patch(
+            'sys.stdin', StringIO('{}\n')
+        ), patch('sys.stdout', StringIO()):
+            probe(dict(self.config, protocol='voice'), interactive=True)
+        self.query.command.assert_any_call('subscribe')
+
+    def test_voice_cancel_and_non_permission_errors(self):
+        self.query.identity = 'abc'
+        self.query.info = {'uid': 'bot'}
+        with patch('tsbot.external.login', return_value=self.query), patch(
+            'sys.stdin', StringIO()
+        ), patch('sys.stdout', StringIO()):
+            for interactive, code, expected in [(True, 2568, SystemExit), (False, 2568, QueryError),
+                                                (True, 1028, QueryError)]:
+                self.query.command.side_effect = QueryError(code, 'error')
+                with self.assertRaises(expected):
+                    probe(dict(self.config, protocol='voice'), interactive=interactive)
+        self.assertEqual(self.query.close.call_count, 3)
 
     def test_attendance_only(self):
         inspect_server(self.query, self.config)

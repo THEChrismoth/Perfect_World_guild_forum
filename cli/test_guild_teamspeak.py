@@ -26,6 +26,57 @@ class TeamSpeakTests(TestCase):
         mocks.start()
         self.addCleanup(mocks.stop)
 
+    def test_voice_interactive_pipe(self):
+        script = """
+import json, sys
+assert json.loads(sys.stdin.readline())['nickname'] == 'Bot'
+print(json.dumps(dict(permission_error='2568', bot_uid='uid')), flush=True)
+line = sys.stdin.readline()
+if line and json.loads(line) == {}:
+    print(json.dumps(dict(server_uid='server')))
+"""
+        command = [guild.sys.executable, '-c', script]
+        config = dict(nickname='Bot', voice_password='secret')
+        with patch('builtins.input', return_value='') as prompt, patch('builtins.print') as output:
+            self.assertEqual(guild.probe_voice(command, config), {'server_uid': 'server'})
+            prompt.assert_called_once()
+            self.assertIn('uid', str(output.call_args_list))
+            self.assertNotIn('secret', str(output.call_args_list))
+        with patch('builtins.input', side_effect=KeyboardInterrupt), self.assertRaises(KeyboardInterrupt):
+            guild.probe_voice(command, config)
+
+    def test_voice_reselect_in_one_session(self):
+        script = """
+import runpy, sys
+from unittest.mock import Mock, patch
+sys.path.insert(0, sys.argv[1])
+from tsbot.voice import VoiceQuery
+q = VoiceQuery.__new__(VoiceQuery)
+q.identity = 'server'
+q.info = {'uid': 'bot'}
+q.online_clients = Mock()
+q.close = Mock()
+q.command = Mock(side_effect=lambda cmd: [] if cmd == 'subscribe' else [
+    dict(cid='1', pid='0', channel_name='Lobby'),
+    dict(cid='2', pid='0', channel_name='Party'),
+    dict(cid='3', pid='2', channel_name='Child')])
+q.exchange = lambda data: [dict(cid=i, channel_flag_are_subscribed='1' if i=='1' else '0')
+                           for i in data['ids']]
+with patch('tsbot.voice.VoiceQuery', return_value=q) as login:
+    runpy.run_module('tsbot.external', run_name='__main__')
+    login.assert_called_once()
+    q.close.assert_called_once()
+"""
+        command = [guild.sys.executable, '-c', script, str(Path(__file__).resolve().parents[1] / 'tsbot')]
+        config = dict(protocol='voice', nickname='Bot', manage=False, rooms=False)
+        with patch.object(guild.sys.stdin, 'isatty', return_value=True), patch(
+            'builtins.input', side_effect=['2', 'y', '1']
+        ), patch('builtins.print') as output:
+            guild.probe_voice(command, config)
+        self.assertEqual(config['channels'], ['1'])
+        self.assertEqual(config['server_uid'], 'server')
+        self.assertEqual(str(output.call_args_list).count('3 — Party / Child'), 3)
+
     def test_default_and_unattended(self):
         args = argparse.Namespace(ts_mode=None)
         with patch.object(guild.sys.stdin, 'isatty', return_value=False), patch('builtins.input') as ask:
@@ -152,10 +203,12 @@ class TeamSpeakTests(TestCase):
             guild, 'external_ts', external_ts
         ), patch('builtins.input', side_effect=['5', 'example-pw', '', 'n', 'n', '1', '']), patch.object(
             guild.getpass, 'getpass', return_value=''
-        ) as password, patch.object(guild, 'probe_ts', side_effect=[{'identity': 'secret'}, data, data]) as probe:
+        ) as password, patch.object(guild, 'voice_identity', return_value='secret'), patch.object(
+            guild, 'probe_voice', side_effect=lambda cmd, config: guild.select_ts_options(config, data)
+        ) as probe, patch.object(guild, 'external_image', return_value='image'):
             values = guild.ts_values('external', {})
             self.assertEqual(values['TS_VOICE_ADDRESS'], 'example-pw')
-            config = probe.call_args.args[0]
+            config = probe.call_args.args[1]
             self.assertTrue(config['nickname_lookup'])
             self.assertEqual(config['port'], 9987)
             self.assertEqual(config['nickname'], 'ClanerBot')
@@ -167,14 +220,17 @@ class TeamSpeakTests(TestCase):
             guild, 'ask', side_effect=['5', 'ts.example.org', 'Bot', '1']
         ), patch.object(guild, 'confirm', return_value=False), patch.object(
             guild.getpass, 'getpass', return_value='password'
-        ), patch.object(guild, 'probe_ts', side_effect=[{'identity': 'secret'}, data, data]) as probe:
+        ), patch.object(guild, 'run', return_value=Mock(returncode=0, stdout='{"identity":"secret"}')) as run, patch.object(
+            guild, 'probe_voice', side_effect=lambda cmd, config: guild.select_ts_options(config, data)
+        ) as voice, patch.object(guild, 'external_image', return_value='image'):
             config = external_ts()
             self.assertEqual(config['protocol'], 'voice')
             self.assertEqual(config['identity'], 'secret')
             self.assertEqual(config['voice_password'], 'password')
             self.assertNotIn('api_key', config)
             self.assertEqual(guild.voice_identity('TS.example.org', 9987), 'secret')
-            self.assertEqual(probe.call_count, 3)
+            run.assert_called_once()
+            voice.assert_called_once()
 
     def test_client_group_and_rooms(self):
         data = {'server_uid': 'abc', 'paths': {'1': ['Guild']}, 'groups': {'8': 'Members'}}
