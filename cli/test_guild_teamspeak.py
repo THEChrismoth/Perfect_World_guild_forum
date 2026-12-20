@@ -132,10 +132,39 @@ class TeamSpeakTests(TestCase):
                     self.assertTrue(config['tls'])
                     self.assertEqual(config['sid'], 4)
 
+    def test_voice_addresses(self):
+        for address, expected in [
+            ('storm-pw', ('storm-pw', 9987, False)),
+            ('ts.example.org:9999', ('ts.example.org', 9999, True)),
+            ('192.0.2.10', ('192.0.2.10', 9987, False)),
+            ('192.0.2.10:9999', ('192.0.2.10', 9999, True)),
+            ('2001:db8::1', ('2001:db8::1', 9987, False)),
+            ('[2001:db8::1]:9999', ('2001:db8::1', 9999, True)),
+        ]:
+            self.assertEqual(guild.parse_voice_address(address), expected)
+        for address in ('', 'host:', ':9987', 'host:0', 'host:65536', 'host:abc', 'host:1:2',
+                        'ts3server://host', '[host]:9987', 'bad host', '192.0.2.300'):
+            self.assertTrue(guild.validate_voice_address(address), address)
+
+    def test_voice_short_name_and_default_public_address(self):
+        data = dict(server_uid='server', bot_uid='bot', paths={'1': ['Guild']})
+        with patch.object(guild.sys.stdin, 'isatty', return_value=True), patch.object(
+            guild, 'external_ts', external_ts
+        ), patch('builtins.input', side_effect=['5', 'storm-pw', '', 'n', 'n', '1', '']), patch.object(
+            guild.getpass, 'getpass', return_value=''
+        ) as password, patch.object(guild, 'probe_ts', side_effect=[{'identity': 'secret'}, data, data]) as probe:
+            values = guild.ts_values('external', {})
+            self.assertEqual(values['TS_VOICE_ADDRESS'], 'storm-pw')
+            config = probe.call_args.args[0]
+            self.assertTrue(config['nickname_lookup'])
+            self.assertEqual(config['port'], 9987)
+            self.assertEqual(config['nickname'], 'ClanerBot')
+            self.assertIn('ввод скрыт', password.call_args.args[0])
+
     def test_voice_setup_reuses_identity(self):
         data = dict(server_uid='server', bot_uid='bot', paths={'1': ['Guild']})
         with patch.object(guild.sys.stdin, 'isatty', return_value=True), patch.object(
-            guild, 'ask', side_effect=['5', 'ts.example.org', '9987', 'Bot', '1']
+            guild, 'ask', side_effect=['5', 'ts.example.org', 'Bot', '1']
         ), patch.object(guild, 'confirm', return_value=False), patch.object(
             guild.getpass, 'getpass', return_value='password'
         ), patch.object(guild, 'probe_ts', side_effect=[{'identity': 'secret'}, data, data]) as probe:
