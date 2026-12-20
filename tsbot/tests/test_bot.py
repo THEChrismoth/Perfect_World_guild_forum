@@ -359,6 +359,17 @@ class TaskTests(unittest.TestCase):
     def run_task(self, task_type, **payload):
         return self.bot.run_task({'id': 1, 'type': task_type, 'payload': payload})
 
+    def test_ready_marker_updates_only_after_authorized_polls(self):
+        self.bot.api = mock.Mock()
+        self.bot.api.state.side_effect = [{}, bot_module.SiteApiError('403'), {}, KeyboardInterrupt]
+        controller = mock.Mock(blocked=False)
+        with mock.patch('tsbot.control.Controller', return_value=controller), mock.patch(
+            'tsbot.bot.Path'
+        ) as path, mock.patch('tsbot.bot.time.sleep'), self.assertRaises(KeyboardInterrupt):
+            self.bot.run_forever()
+        path.assert_called_with('/tmp/connected')
+        self.assertEqual(path.return_value.touch.call_count, 2)
+
     def test_verify_link_offline(self):
         ok, _, error = self.run_task(
             'verify_link', uid=UID, username='Аквилон', url='https://site/confirm/x/'

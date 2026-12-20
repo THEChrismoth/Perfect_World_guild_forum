@@ -122,7 +122,7 @@ class ClientQuery(ServerQuery):
             db_id = self.command('clientgetdbidfromuid', cluid=account['client_unique_identifier'])[0]['cldbid']
             if db_id != account['client_database_id']:
                 raise ValueError('Не удалось подтвердить ID клиента бота')
-            self.command('servergroupsbyclientid', cldbid=db_id)
+            self.list('servergroupsbyclientid', cldbid=db_id)
             commands.update(('servergroupaddclient', 'servergroupdelclient', 'servergroupsbyclientid'))
         if config.get('rooms'):
             commands.update(('channelcreate', 'channeldelete', 'channeledit', 'channeladdperm',
@@ -142,7 +142,7 @@ class ClientQuery(ServerQuery):
 
     def set_membership(self, sgid, db_id, grant):
         def matches():
-            groups = self.command('servergroupsbyclientid', cldbid=db_id)
+            groups = self.list('servergroupsbyclientid', cldbid=db_id)
             if any('sgid' not in g for g in groups):
                 raise QueryError(-1, 'Не удалось прочитать группы игрока')
             return any(g['sgid'] == sgid for g in groups) == grant

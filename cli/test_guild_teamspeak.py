@@ -8,6 +8,7 @@ from cli import guild
 
 
 external_ts = guild.external_ts
+require_ts_ready = guild.require_ts_ready
 
 
 class TeamSpeakTests(TestCase):
@@ -20,7 +21,7 @@ class TeamSpeakTests(TestCase):
         self.env.write_bytes(self.original)
         mocks = patch.multiple(
             guild, ROOT=root, ENV_FILE=self.env, DEPLOYED_REVISION=root / 'revision',
-            compose=Mock(), build_site=Mock(), require_external_ready=Mock(),
+            compose=Mock(return_value=Mock(returncode=0, stdout='')), build_site=Mock(), require_ts_ready=Mock(),
             external_ts=Mock(return_value={'server_uid': 'uid', 'manage': False}),
         )
         mocks.start()
@@ -88,26 +89,96 @@ with patch('tsbot.voice.VoiceQuery', return_value=q) as login:
         self.assertEqual(self.env.read_bytes(), self.original)
 
     def test_switch_awaits_bot_before_removal(self):
-        guild.require_external_ready.side_effect = guild.compose.assert_not_called
+        guild.require_ts_ready.side_effect = lambda mode: guild.compose.assert_not_called()
+        guild.compose.side_effect = [Mock(stdout='web tsbot teamspeak tsbot-external'),
+                                     Mock(returncode=0), Mock(stdout='web tsbot-external')]
         with patch.object(guild, 'ask', return_value='voice.example.org'):
             guild.switch_ts('external', 'new')
         values = guild.read_env()
         self.assertEqual(values['COMPOSE_PROFILES'], 'extra,ts-external')
         self.assertEqual(values['TS_MANAGE'], '0')
         self.assertEqual(values['TS3_SERVERADMIN_PASSWORD'], 'old')
-        guild.compose.assert_called_once_with(
-            '--profile', 'teamspeak', 'rm', '-sf', 'tsbot', 'teamspeak', check=True
+        guild.require_ts_ready.assert_called_once_with('external')
+        guild.compose.assert_any_call(
+            '--profile', 'teamspeak', 'rm', '-sf', 'tsbot', 'teamspeak', check=False
         )
 
     def test_failed_switch_preserves_server_and_env(self):
-        guild.require_external_ready.side_effect = guild.GuildError('timeout')
+        guild.require_ts_ready.side_effect = [guild.GuildError('timeout'), None]
         with patch.object(guild, 'ask', return_value='voice.example.org'), self.assertRaises(guild.GuildError):
             guild.switch_ts('external', 'new')
         self.assertEqual(self.env.read_bytes(), self.original)
-        self.assertEqual(guild.compose.call_args_list, [
+        self.assertEqual(guild.require_ts_ready.call_args_list, [call('external'), call('builtin')])
+        self.assertEqual(guild.compose.call_args_list[:2], [
             call('up', '-d', check=False),
             call('--profile', 'ts-external', 'rm', '-sf', 'tsbot-external', check=False),
         ])
+
+    def test_rollback_reports_cleanup_failure_and_keeps_config(self):
+        guild.require_ts_ready.side_effect = guild.GuildError('timeout')
+        guild.compose.side_effect = [Mock(returncode=0), Mock(returncode=1)]
+        with patch.object(guild, 'ask', return_value='voice.example.org'), self.assertRaisesRegex(
+            guild.GuildError, 'tsbot-external'
+        ):
+            guild.switch_ts('external', 'new')
+        self.assertEqual(self.env.read_bytes(), self.original)
+        self.assertEqual(len(list((guild.ROOT / 'secrets').glob('ts-*.json'))), 1)
+
+    def test_stale_marker_cannot_confirm_authorization(self):
+        guild.compose.return_value.stdout = '100'
+        with patch.object(guild.time, 'monotonic', side_effect=[0, 1, 121]), patch.object(
+            guild.time, 'sleep'
+        ), self.assertRaisesRegex(guild.GuildError, 'не подтвердил'):
+            require_ts_ready('builtin')
+        self.assertEqual(guild.compose.call_count, 4)
+
+    def test_forbidden_is_reported_before_rollback_without_disclosing_log(self):
+        guild.compose.return_value.stdout = 'Сайт ответил 403: secret'
+        with patch.object(guild, 'wait', return_value=False), self.assertRaisesRegex(
+            guild.GuildError, '403'
+        ) as failure:
+            require_ts_ready('external')
+        self.assertNotIn('secret', str(failure.exception))
+
+    def test_switch_off_cleans_both_profiles(self):
+        with patch.object(guild, 'ts_services', side_effect=[{'tsbot', 'teamspeak', 'tsbot-external'},
+                                                          {'tsbot-external'}, set()]):
+            guild.switch_ts('off', 'new')
+        self.assertEqual(guild.compose.call_args_list, [
+            call('--profile', 'teamspeak', 'rm', '-sf', 'tsbot', 'teamspeak', check=False),
+            call('--profile', 'ts-external', 'rm', '-sf', 'tsbot-external', check=False),
+        ])
+
+    def test_ready_after_new_poll(self):
+        guild.compose.side_effect = [Mock(returncode=0), Mock(returncode=0, stdout='100'),
+                                     Mock(returncode=0, stdout='101')]
+        with patch.object(guild.time, 'sleep'):
+            require_ts_ready('builtin')
+        self.assertEqual(guild.compose.call_args_list[-1].args[2], 'tsbot')
+
+    def test_update_cleans_stale_bot_only_after_checking_site(self):
+        self.env.write_bytes(self.original + b'TS_MODE=builtin\n')
+        guild.DEPLOYED_REVISION.write_bytes(b'abc')
+        args = guild.build_parser().parse_args(['update'])
+        with patch.multiple(
+            guild, head=Mock(return_value='abc'), ensure_push_defaults=Mock(),
+            latest_release=Mock(return_value='v1'), git=Mock(return_value=Mock(returncode=0, stdout='abc')),
+            version_string=Mock(), ts_services=Mock(side_effect=[{'tsbot-external'}, {'tsbot-external'}, set()]),
+        ), patch.object(guild.sys.stdin, 'isatty', return_value=False):
+            guild.require_ts_ready.side_effect = [guild.GuildError('mismatch'), None]
+            with self.assertRaisesRegex(guild.GuildError, 'mismatch'):
+                guild.cmd_update(args)
+            guild.compose.assert_not_called()
+            guild.cmd_update(args)
+            guild.compose.assert_called_once_with('--profile', 'ts-external', 'rm', '-sf',
+                                                  'tsbot-external', check=False)
+            guild.build_site.assert_not_called()
+
+    def test_conflicting_profiles_do_not_delete_containers(self):
+        self.env.write_bytes(b'TS_MODE=builtin\nCOMPOSE_PROFILES=teamspeak, ts-external\n')
+        with self.assertRaisesRegex(guild.GuildError, 'расходятся'):
+            guild.reconcile_ts()
+        guild.compose.assert_not_called()
 
     def test_off_and_back(self):
         guild.switch_ts('off', 'new')

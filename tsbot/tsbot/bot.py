@@ -356,9 +356,8 @@ class Bot:
                     time.sleep(POLL_INTERVAL)
                     continue
                 state = self.api.state()
-                if 'server_uid' in self.config and not getattr(self, 'ready', False):
-                    Path('/tmp/connected').touch()
-                    self.ready = True
+                # CLI ждёт нового успешного опроса сайта перед удалением прежнего бота.
+                Path('/tmp/connected').touch()
                 if api_error:
                     self.log('Связь с сайтом восстановлена')
                     api_error = None

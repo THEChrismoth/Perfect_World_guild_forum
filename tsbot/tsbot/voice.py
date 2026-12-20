@@ -104,4 +104,4 @@ class VoiceQuery(ClientQuery):
     def check_capabilities(self, config):
         if config['manage']:
             db_id = self.command('clientgetdbidfromuid', cluid=self.info['uid'])[0]['cldbid']
-            self.command('servergroupsbyclientid', cldbid=db_id)
+            self.list('servergroupsbyclientid', cldbid=db_id)

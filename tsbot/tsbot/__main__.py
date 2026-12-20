@@ -24,8 +24,9 @@ def log(message):
 
 def main():
     mode = sys.argv[1] if len(sys.argv) > 1 else 'run'
-    if path := os.getenv('TS_EXTERNAL_CONFIG'):
+    if mode == 'run':
         Path('/tmp/connected').unlink(missing_ok=True)
+    if path := os.getenv('TS_EXTERNAL_CONFIG'):
         config = json.loads(Path(path).read_text(encoding='utf-8'))
         connect_query = partial(login, config)
         query = connect_query()
