@@ -31,9 +31,9 @@ test('Пережить позднюю ошибку SRV после отмены �
 test('Получить адрес и нестандартный порт по имени TS3', async t => {
   const fetch = t.mock.method(globalThis, 'fetch', async () => new Response('192.0.2.8:9999\n'))
   const resolver = createResolver({ nickname_lookup: true })
-  const [result] = await resolver.resolve('storm-pw:9987')
+  const [result] = await resolver.resolve('example-pw:9987')
   assert.equal(result.addr, '192.0.2.8:9999')
-  assert.equal(new URL(fetch.mock.calls[0].arguments[0]).searchParams.get('name'), 'storm-pw')
+  assert.equal(new URL(fetch.mock.calls[0].arguments[0]).searchParams.get('name'), 'example-pw')
 })
 
 test('Оставить прежний локальный хост и явный порт без поиска имени', async t => {
