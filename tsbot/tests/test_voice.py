@@ -7,6 +7,50 @@ from tsbot.voice import VoiceQuery
 
 
 class VoiceTests(TestCase):
+    @patch('tsbot.clientquery.time.sleep', lambda _: None)
+    def test_membership_without_any_server_groups(self):
+        query = VoiceQuery.__new__(VoiceQuery)
+        query.check_server = Mock()
+        empty = QueryError(1281, 'database empty result set')
+        member = [dict(sgid='8')]
+        query.exchange = Mock(side_effect=[
+            empty, [], member,  # Первое назначение и проверка результата.
+            member,            # Повторное назначение.
+            member, [], empty,  # Снятие последней группы и проверка результата.
+            empty,             # Повторное снятие.
+        ])
+        for grant in (True, True, False, False):
+            query.set_membership('8', '25', grant)
+        commands = [c.args[0]['cmd'] for c in query.exchange.call_args_list]
+        self.assertEqual(commands.count('servergroupaddclient'), 1)
+        self.assertEqual(commands.count('servergroupdelclient'), 1)
+        self.assertEqual(commands.count('servergroupsbyclientid'), 6)
+
+    @patch('tsbot.clientquery.time.sleep', lambda _: None)
+    def test_empty_list_does_not_confirm_grant(self):
+        query = VoiceQuery.__new__(VoiceQuery)
+        query.check_server = Mock()
+        empty = QueryError(1281, 'database empty result set')
+        query.exchange = Mock(side_effect=[empty, []] + [empty] * 5)
+        with self.assertRaisesRegex(QueryError, 'не подтвердил'):
+            query.set_membership('8', '25', True)
+
+    def test_membership_denied_is_not_an_empty_list(self):
+        query = VoiceQuery.__new__(VoiceQuery)
+        query.exchange = Mock(side_effect=QueryError(2568, 'denied'))
+        with self.assertRaisesRegex(QueryError, '2568'):
+            query.set_membership('8', '25', False)
+        query.exchange.assert_called_once()
+
+    def test_capabilities_with_empty_bot_groups(self):
+        query = VoiceQuery.__new__(VoiceQuery)
+        query.info = {'uid': 'bot'}
+        query.exchange = Mock(side_effect=[[dict(cldbid='7')], QueryError(1281, 'empty')])
+        query.check_capabilities({'manage': True})
+        query.exchange = Mock(side_effect=QueryError(1281, 'unknown client'))
+        with self.assertRaisesRegex(QueryError, 'unknown client'):
+            query.check_capabilities({'manage': True})
+
     def test_home_respects_manual_moves_and_retries_only_on_request(self):
         query = VoiceQuery.__new__(VoiceQuery)
         query.home_channel = query.home_warning = ''
