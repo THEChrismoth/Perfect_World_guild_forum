@@ -1,9 +1,7 @@
 """Представление временных отрядов на странице проведения."""
 
 from django import forms
-from django.db.models import Q
 
-from core.roles import GUILD_GROUP
 from . import dated_rosters
 
 
@@ -40,10 +38,9 @@ def roster_context(date, actor):
     candidates = []
     if managing:
         candidates = list(
-            date.sent_to_users.filter(is_active=True)
-            .filter(Q(groups__name=GUILD_GROUP) | Q(is_superuser=True))
-            .exclude(pk__in=assigned)
-            .select_related('profile').distinct().order_by('username')
+            dated_rosters.available_players(date, assigned)
+            .select_related('profile')
+            .order_by('username')
         )
     votes = date.attendances.all()
     if not show_answers:

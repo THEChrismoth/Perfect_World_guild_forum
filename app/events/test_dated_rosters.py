@@ -125,6 +125,80 @@ class DatedEditorTests(DatedSetup, TestCase):
 
 
 class DatedRosterTests(DatedSetup, TestCase):
+    def test_permanent_editor_fills_third_place_and_invalidates_open_form(self):
+        self.client.force_login(self.a)
+        form = self.client.get(self.url).context['form']
+        response = self.client.post(self.url, {
+            'version': form.initial['version'], 'members': [self.member.pk, self.other.pk],
+        })
+        self.assertEqual(response.status_code, 302)
+        updated = get_dated_roster(self.date.pk, actor=self.a)
+        left, _ = updated.parties.all()
+        self.assertEqual(left.members.count(), 3)
+        self.assertFalse(left.members.get(user=self.other).is_leader)
+        self.assertFalse(self.date.roster_entries.filter(user=self.other).exists())
+        self.assertEqual(self.date.sent_to_users.count(), 3)
+        with self.assertRaisesMessage(ValidationError, 'Состав изменился'):
+            remove_dated_member(*self.args, self.member.pk, **self.officer)
+        save_party_roster(self.first, self.a, [self.member, self.other], actor=self.a)
+        self.roster.refresh_from_db()
+        self.assertEqual(self.roster.version, 2)
+
+    def test_resave_repairs_missing_player_but_respects_manual_removal(self):
+        self.first.members.create(user=self.other)
+        for _ in range(2):
+            save_party_roster(self.first, self.a, [self.member, self.other], actor=self.other)
+        self.assertEqual(self.roster.members.count(), 3)
+        remove_dated_member(*self.args, self.other.pk, actor=self.other, version=2)
+        save_party_roster(self.first, self.a, [self.member, self.other], actor=self.other)
+        self.assertFalse(self.roster.members.filter(user=self.other).exists())
+        add_dated_member(*self.args, self.other.pk, actor=self.other, version=3)
+        self.assertFalse(self.roster.removed_players.filter(pk=self.other.pk).exists())
+
+    def test_sync_preserves_dated_assignments_and_checks_leadership(self):
+        second = self.invite(2)
+        set_dated_leader(*self.args, self.member.pk, **self.officer)
+        save_party_roster(self.first, self.a, [self.member, self.other], actor=self.a)
+        self.assertFalse(self.roster.members.filter(user=self.other).exists())
+        self.assertTrue(second.dated_roster.members.filter(user=self.other).exists())
+        move_dated_member(*self.args, self.right.pk, self.a.pk, actor=self.other, version=2)
+        save_party_roster(self.first, self.a, [self.member, self.other], actor=self.other)
+        self.assertEqual(self.roster.members.get(user=self.a).party, self.right)
+        self.assertTrue(self.left.members.get(user=self.member).is_leader)
+        self.assertTrue(self.left.members.filter(user=self.other).exists())
+
+    def test_sync_skips_full_closed_and_uninvited_dates(self):
+        closed = self.invite(2)
+        processed = self.invite(3)
+        limited = self.invite(4)
+        limited.sent_to_users.remove(self.other)
+        self.left.capacity = 2
+        self.left.save()
+        EventNotification.objects.filter(pk=closed.pk).update(
+            event_date=timezone.localdate() - timedelta(days=1)
+        )
+        EventNotification.objects.filter(pk=processed.pk).update(points_processed_at=timezone.now())
+        save_party_roster(self.first, self.a, [self.member, self.other], actor=self.a)
+        for date in (self.date, closed, processed, limited):
+            self.assertEqual(DatedRoster.objects.get(notification=date).version, 1)
+            self.assertFalse(date.dated_roster.members.filter(user=self.other).exists())
+        self.assertTrue(self.first.members.filter(user=self.other).exists())
+
+    def test_sync_and_permanent_change_roll_back_together(self):
+        with patch('events.dated_rosters.record_action', side_effect=RuntimeError):
+            with self.assertRaises(RuntimeError):
+                save_party_roster(self.first, self.a, [self.member, self.other], actor=self.other)
+        self.assertFalse(self.first.members.filter(user=self.other).exists())
+        self.assertFalse(self.roster.members.filter(user=self.other).exists())
+        self.roster.refresh_from_db()
+        self.assertEqual(self.roster.version, 1)
+
+    def test_resave_skips_player_removed_before_tracking(self):
+        self.left.members.filter(user=self.member).delete()
+        save_party_roster(self.first, self.a, [self.member, self.other])
+        self.assertFalse(self.roster.members.filter(user=self.member).exists())
+        self.assertTrue(self.roster.members.filter(user=self.other).exists())
+
     def test_send_filters_and_preserves_both_copies(self):
         self.assertEqual(self.left.number, self.first.number)
         self.assertEqual(self.right.members.count(), 0)

@@ -302,6 +302,9 @@ class DatedRoster(models.Model):
         EventNotification, on_delete=models.CASCADE, related_name='dated_roster'
     )
     version = models.PositiveBigIntegerField(default=1)
+    removed_players = models.ManyToManyField(
+        User, related_name='+', editable=False, verbose_name='Игроки, убранные из состава вручную'
+    )
 
     class Meta:
         verbose_name = 'Состав на дату'

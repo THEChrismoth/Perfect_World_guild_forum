@@ -5,6 +5,7 @@ from django.utils.crypto import salted_hmac
 from journals.actions import record_action
 from journals.models import ActionEntry
 
+from .dated_rosters import fill_dated_parties
 from .models import Event, Party, PartyMember, EventNotification, EventAttendance
 
 
@@ -93,6 +94,7 @@ def save_party_roster(party, leader, members, *, actor=None, version=None):
     PartyMember.objects.bulk_create(
         [PartyMember(party=party, user=user) for user in members if user.pk not in existing]
     )
+    fill_dated_parties(party, selected | {party.leader_id} if leader else selected, actor=actor)
     after = {'ID лидера': party.leader_id, 'ID участников': sorted(selected)}
     if actor is not None and before != after:
         record_action(actor, ActionEntry.Action.ROSTER, party, before=before, after=after)
