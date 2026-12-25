@@ -7,6 +7,7 @@ from django.contrib.auth.models import Group, Permission
 from django.core.exceptions import PermissionDenied, ValidationError
 from django.db import IntegrityError, connections, transaction
 from django.test import TestCase, TransactionTestCase, skipUnlessDBFeature
+from django.urls import reverse
 from django.utils import timezone
 
 from core.roles import PARTY_LEADER_GROUP
@@ -45,6 +46,75 @@ class DatedSetup(RosterSetup):
         self.left, self.right = self.roster.parties.all()
         self.args = self.date.pk, self.left.pk
         self.officer = dict(actor=self.other, version=1)
+
+
+class DatedEditorTests(DatedSetup, TestCase):
+    def setUp(self):
+        super().setUp()
+        self.results = reverse('events:vote_results', args=[self.date.pk])
+        self.change = reverse('events:dated_change', args=[self.date.pk])
+        self.client.force_login(self.other)
+
+    def post(self, action, player, version=1, **params):
+        data = dict(action=action, player=player.pk, party=self.left.pk, version=version)
+        return self.client.post(self.change, {**data, **params})
+
+    def test_officer_edits_and_conflict(self):
+        self.a.profile.player_class = 'var'
+        self.a.profile.save()
+        for player, status in ((self.a, 'yes'), (self.member, 'maybe')):
+            self.date.attendances.create(user=player, status=status)
+        page = self.client.get(self.results)
+        for text in ('Состав на ивент', 'Постоянные отряды', 'Без отряда', 'Не ответил',
+                     'data-status="yes"', 'data-status="maybe"', self.a.profile.get_icon_url()):
+            self.assertContains(page, text)
+        self.assertEqual(self.client.get(self.change).status_code, 405)
+        self.assertEqual(self.post('leader', self.member).status_code, 302)
+        self.assertTrue(self.left.members.get(user=self.member).is_leader)
+        stale = self.post('remove', self.a)
+        self.assertContains(self.client.get(stale.url), 'Ваша правка не сохранена')
+        self.assertEqual(self.left.members.count(), 2)
+        self.post('move', self.member, 2, target=self.right.pk)
+        self.assertFalse(self.right.members.get(user=self.member).is_leader)
+        self.post('add', self.other, 3)
+        self.assertTrue(self.left.members.filter(user=self.other).exists())
+        self.post('remove', self.other, 4)
+        self.assertFalse(self.left.members.filter(user=self.other).exists())
+        self.client.force_login(self.member)
+        self.assertContains(self.client.get('/'), f'{self.results}#dated-party-{self.right.number}')
+        self.assertContains(self.client.get(self.results), 'Лидер не назначен')
+        self.assertEqual(self.first.leader, self.a)
+
+    def test_access_and_temporary_leader(self):
+        self.client.force_login(self.member)
+        page = self.client.get(self.results)
+        self.assertContains(page, 'Пати-лидер')
+        self.assertNotContains(page, self.change)
+        self.assertNotContains(page, 'id="dated-party-2"')
+        self.assertEqual(self.post('remove', self.member).status_code, 403)
+        set_dated_leader(*self.args, self.member.pk, **self.officer)
+        page = self.client.get(self.results)
+        self.assertContains(page, self.change)
+        self.assertNotContains(page, 'Назначить лидером')
+        self.assertEqual(self.post('leader', self.a, 2).status_code, 403)
+        self.assertEqual(self.post('add', self.other, 2, party=self.right.pk).status_code, 403)
+        self.post('remove', self.a, 2)
+        self.assertFalse(self.left.members.filter(user=self.a).exists())
+        self.client.force_login(self.a)
+        self.assertNotContains(self.client.get('/'), '#dated-party-')
+        self.assertNotContains(self.client.get(self.results), self.change)
+        self.client.force_login(self.b)
+        self.assertEqual(self.client.get(self.results).status_code, 404)
+
+    def test_closed_and_legacy(self):
+        EventNotification.objects.filter(pk=self.date.pk).update(points_processed_at=timezone.now())
+        page = self.client.get(self.results)
+        self.assertContains(page, 'Только просмотр')
+        self.assertNotContains(page, self.change)
+        self.post('remove', self.member)
+        self.assertEqual(self.left.members.count(), 2)
+        self.roster.delete()
+        self.assertContains(self.client.get(self.results), 'временный состав не создавался')
 
 
 class DatedRosterTests(DatedSetup, TestCase):

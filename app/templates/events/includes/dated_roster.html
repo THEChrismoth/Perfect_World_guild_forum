@@ -1,0 +1,54 @@
+{% load static %}
+<section class="ev-section" id="dated-roster">
+    <div class="ev-section-head">
+        <div>
+            <h2>Состав на ивент</h2>
+            <p class="ev-muted">{{ notification.event_date|date:"j E Y" }} · {% if not roster_version %}Приглашение{% elif roster_closed %}Только просмотр{% else %}Изменения касаются только этой даты{% endif %}</p>
+        </div>
+        <a class="ui-card-link" href="{{ event_type.get_absolute_url }}">Постоянные отряды →</a>
+    </div>
+    {% if dated_parties %}
+    <div class="ev-response-bar" data-roster-filters hidden>
+        <input class="ui-input" type="search" placeholder="Ник или класс" aria-label="Найти по нику или классу">
+        {% if show_answers %}
+        <select class="ui-input" aria-label="Ответ на приглашение">
+            <option value="">Все ответы</option>
+            <option value="yes">Буду</option>
+            <option value="maybe">Под вопросом</option>
+            <option value="no">Не буду</option>
+            <option value="none">Не ответил</option>
+        </select>
+        {% endif %}
+        <output aria-live="polite"></output>
+    </div>
+    <div class="ev-parties">
+        {% for party in dated_parties %}
+        <article class="ui-card ev-party" id="dated-party-{{ party.number }}">
+            <div class="ui-card-head">
+                <h3 class="ui-card-title">{% if party.mine %}Мой отряд{% else %}Отряд{% endif %} {{ party.number }}</h3>
+                <span class="ui-badge ui-badge-muted">{{ party.members|length }} / {{ party.capacity }}</span>
+            </div>
+            {% if not party.has_leader %}<p class="ev-muted">Лидер не назначен</p>{% endif %}
+            {% for member in party.members %}
+                {% include 'events/includes/dated_player.html' with player=member.user answer=member.answer leader=member.is_leader %}
+            {% endfor %}
+        </article>
+        {% endfor %}
+    </div>
+    {% if available_players %}
+    <div class="ui-card ev-free">
+        <h3 class="ui-card-title">Без отряда · {{ available_players|length }}</h3>
+        {% for player in available_players %}
+            {% include 'events/includes/dated_player.html' with answer=player.answer free=True %}
+        {% endfor %}
+    </div>
+    {% endif %}
+    <script defer src="{% static 'events/js/dated_roster.js' %}"></script>
+    {% elif roster_version %}
+    <p class="ev-muted">На эту дату вы пока не назначены в отряд.</p>
+    {% elif notification.sent_at %}
+    <p class="ev-muted">Для этой даты временный состав не создавался.</p>
+    {% else %}
+    <p class="ev-muted">Состав появится после отправки приглашения.</p>
+    {% endif %}
+</section>

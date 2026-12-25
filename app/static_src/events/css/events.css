@@ -135,3 +135,11 @@
 .ev-transfer[open] { flex: 1 0 100%; }
 .ev-transfer summary { width: fit-content; cursor: pointer; }
 .ev-transfer .ev-response-bar { margin-bottom: 0; }
+
+#dated-roster, #dated-roster article { scroll-margin-top: 90px; }
+#dated-roster [hidden] { display: none; }
+#dated-roster article:target { outline: 2px solid var(--accent); }
+#dated-roster .ev-free { margin-top: 16px; }
+#dated-roster .ev-transfer select { flex: 1 1 150px; }
+#dated-roster .ev-transfer button { white-space: normal; }
+#dated-roster .ui-card-head { flex-wrap: wrap; }

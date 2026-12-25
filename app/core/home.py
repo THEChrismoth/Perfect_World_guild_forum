@@ -5,14 +5,14 @@ from datetime import timedelta
 from core.modules import modules_for
 from django.contrib.auth.decorators import login_required
 from django.contrib.auth.models import User
-from django.db.models import Count, Exists, Max, OuterRef, Q, Subquery
+from django.db.models import Case, Count, Exists, Max, OuterRef, Q, Subquery, When
 from django.db.models.functions import Coalesce
 from django.shortcuts import render
 from django.urls import reverse
 from django.utils import timezone
 
 from auction.models import AuctionBid, AuctionLot
-from events.models import EventAttendance, EventNotification, EventRosterEntry
+from events.models import DatedPartyMember, EventAttendance, EventNotification, EventRosterEntry
 from forum.models import SubCategory, Topic
 from reception.models import Application, ApplicationVote
 from .roles import GUILD_GROUP, is_guild_member
@@ -40,6 +40,7 @@ def member_data(user, modules, include_all_events=False):
     now = timezone.now()
     answers = EventAttendance.objects.filter(notification_id=OuterRef('pk'), user=user)
     slots = EventRosterEntry.objects.filter(notification_id=OuterRef('pk'), user=user)
+    dated = DatedPartyMember.objects.filter(roster__notification_id=OuterRef('pk'), user=user)
     invited = EventNotification.objects.filter(pk=OuterRef('pk'), sent_to_users=user)
     dates = (
         EventNotification.objects.filter(
@@ -53,7 +54,11 @@ def member_data(user, modules, include_all_events=False):
             my_answer=Subquery(answers.values('status')[:1]),
             my_comment=Subquery(answers.values('comment')[:1]),
             is_invited=Exists(invited),
-            my_party=Subquery(slots.values('party_number')[:1]),
+            has_dated_roster=Q(dated_roster__isnull=False),
+            my_party=Case(
+                When(dated_roster__isnull=True, then=Subquery(slots.values('party_number')[:1])),
+                default=Subquery(dated.values('party__number')[:1]),
+            ),
         )
         .order_by('event_date', 'start_time', 'pk')
     )

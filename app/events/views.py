@@ -4,9 +4,11 @@ from django.contrib.auth.decorators import login_required
 from django.contrib import messages
 from django.core.exceptions import PermissionDenied, ValidationError
 from django.db import IntegrityError, transaction
+from django.urls import reverse
 from django.utils import timezone
 from django.views.decorators.http import require_http_methods, require_POST
 from core.roles import guild_member_required
+from .roster_editor import RosterChange, roster_context
 from .models import EventType, Event, Party, EventNotification, EventAttendance
 from .utils import get_attendance_stats, get_presence_report, visible_invitations
 
@@ -259,6 +261,7 @@ def vote_results(request, notification_id):
         'notification': notification,
         'event_type': notification.event_type,
         'stats': stats,
+        **roster_context(notification, request.user),
         'presence_rows': page,
         'presence_page': page,
         'invited_count': invited.count(),
@@ -269,6 +272,32 @@ def vote_results(request, notification_id):
     }
 
     return render(request, 'events/vote_results.html', context)
+
+
+@login_required
+@guild_member_required
+@require_POST
+def dated_change(request, notification_id):
+    """Применить правку и показать актуальный состав."""
+    date = _get_invitation(request, notification_id)
+    form = RosterChange(request.POST)
+    if form.is_valid():
+        try:
+            form.apply(date, request.user)
+        except ValidationError as error:
+            if getattr(error, 'code', None) == 'stale_roster':
+                messages.error(
+                    request,
+                    'Состав уже изменился. Ваша правка не сохранена. '
+                    'Проверьте новый состав и повторите действие.',
+                )
+            else:
+                messages.error(request, ' '.join(error.messages))
+        else:
+            return redirect(reverse('events:vote_results', args=[date.pk], fragment='dated-roster'))
+    else:
+        messages.error(request, 'Проверьте игрока, отряд и выбранное действие.')
+    return redirect('events:vote_results', notification_id=date.pk)
 
 
 @login_required

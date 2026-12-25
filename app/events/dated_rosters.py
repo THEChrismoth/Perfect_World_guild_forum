@@ -36,7 +36,7 @@ def get_dated_roster(notification_id, *, actor):
     """Вернуть согласованный состав с версией или None для даты без состава."""
     date, _ = _lock_date(notification_id, actor)
     return DatedRoster.objects.filter(notification=date).prefetch_related(
-        'parties__members__user'
+        'parties__members__user__profile'
     ).first()
 
 
