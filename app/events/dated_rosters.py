@@ -1,0 +1,160 @@
+"""Управление составом отдельного проведения."""
+
+from django.contrib.auth.models import User
+from django.core.exceptions import PermissionDenied, ValidationError
+from django.db import transaction
+
+from core.models import ModuleSettings
+from core.roles import is_guild_member
+from journals.actions import record_action
+from journals.models import ActionEntry
+
+from .models import DatedParty, DatedRoster, EventNotification
+from .utils import visible_invitations
+
+
+def _lock_date(notification_id, actor):
+    """Заблокировать проведение и проверить доступ с актуальными правами."""
+    date = (
+        EventNotification.objects.select_for_update(of=('self',))
+        .select_related('event_type')
+        .filter(pk=notification_id)
+        .first()
+    )
+    if not date or not actor.is_authenticated or not ModuleSettings.load().events:
+        raise PermissionDenied
+    actor = User.objects.filter(pk=actor.pk, is_active=True).first()
+    if not actor or not is_guild_member(actor):
+        raise PermissionDenied
+    if not visible_invitations(actor).filter(pk=date.pk).exists():
+        raise PermissionDenied
+    return date, actor
+
+
+@transaction.atomic
+def get_dated_roster(notification_id, *, actor):
+    """Вернуть согласованный состав с версией или None для даты без состава."""
+    date, _ = _lock_date(notification_id, actor)
+    return DatedRoster.objects.filter(notification=date).prefetch_related(
+        'parties__members__user'
+    ).first()
+
+
+def _party(roster, party_id):
+    """Найти отряд только в пределах выбранного проведения."""
+    try:
+        return roster.parties.get(pk=party_id)
+    except DatedParty.DoesNotExist:
+        raise ValidationError('Отряд не относится к этой дате.') from None
+
+
+def _for_edit(notification_id, party_id, actor, version, *, officer_only=False):
+    """Проверить полномочия, срок и версию внутри транзакции изменения."""
+    date, actor = _lock_date(notification_id, actor)
+    if date.event_type.archived_at or not date.event_type.is_active:
+        raise PermissionDenied
+    if not date.response_open or not hasattr(date, 'dated_roster'):
+        raise ValidationError('Состав на эту дату недоступен для изменения.')
+    roster = date.dated_roster
+    party = _party(roster, party_id)
+    if not actor.has_perm('events.change_party'):
+        if officer_only or not party.members.filter(user=actor, is_leader=True).exists():
+            raise PermissionDenied
+    if version != roster.version:
+        raise ValidationError('Состав изменился. Обновите страницу.', code='stale_roster')
+    return party, actor
+
+
+def _check_player(roster, user_id):
+    """Проверить, что игрок приглашён и остаётся активным членом гильдии."""
+    player = roster.notification.sent_to_users.filter(pk=user_id, is_active=True).first()
+    if not player or not is_guild_member(player):
+        raise ValidationError('Выберите активного члена гильдии из числа приглашённых.')
+
+
+def _check_capacity(party):
+    """Проверить наличие места с учётом лидера."""
+    if party.members.count() >= party.capacity:
+        raise ValidationError('В отряде нет свободных мест.')
+
+
+def _member(party, user_id):
+    """Найти участника в указанном отряде."""
+    member = party.members.filter(user_id=user_id).first()
+    if not member:
+        raise ValidationError('Игрок не состоит в этом отряде.')
+    return member
+
+
+def _finish(roster, actor, before, after):
+    """Записать изменение в журнал и вернуть новую версию."""
+    roster.version += 1
+    roster.save(update_fields=['version'])
+    record_action(actor, ActionEntry.Action.ROSTER, roster.notification, before=before, after=after)
+    return roster.version
+
+
+@transaction.atomic
+def add_dated_member(notification_id, party_id, user_id, *, actor, version):
+    """Добавить свободного приглашённого в отряд."""
+    party, actor = _for_edit(notification_id, party_id, actor, version)
+    roster = party.roster
+    _check_player(roster, user_id)
+    if roster.members.filter(user_id=user_id).exists():
+        raise ValidationError('Игрок уже назначен в отряд на эту дату.')
+    _check_capacity(party)
+    roster.members.create(party=party, user_id=user_id)
+    return _finish(roster, actor, {}, {'Отряд': party.number, 'ID игрока': user_id})
+
+
+@transaction.atomic
+def remove_dated_member(notification_id, party_id, user_id, *, actor, version):
+    """Удалить участника, разрешая снятие лидера только офицеру."""
+    party, actor = _for_edit(notification_id, party_id, actor, version)
+    member = _member(party, user_id)
+    if member.is_leader and not actor.has_perm('events.change_party'):
+        raise PermissionDenied
+    member.delete()
+    before = {'Отряд': party.number, 'ID игрока': user_id, 'Лидер': member.is_leader}
+    return _finish(party.roster, actor, before, {})
+
+
+@transaction.atomic
+def move_dated_member(notification_id, party_id, target_id, user_id, *, actor, version):
+    """Перевести игрока в другой отряд этой даты рядовым участником."""
+    party, actor = _for_edit(notification_id, party_id, actor, version, officer_only=True)
+    target = _party(party.roster, target_id)
+    if target == party:
+        raise ValidationError('Выберите другой отряд.')
+    member = _member(party, user_id)
+    _check_player(party.roster, user_id)
+    _check_capacity(target)
+    before = {'Отряд': party.number, 'Лидер': member.is_leader}
+    member.party = target
+    member.is_leader = False
+    member.save(update_fields=['party', 'is_leader'])
+    return _finish(party.roster, actor, before, {'Отряд': target.number, 'ID игрока': user_id})
+
+
+@transaction.atomic
+def set_dated_leader(notification_id, party_id, user_id, *, actor, version):
+    """Назначить участника лидером или снять назначение, сохраняя места игроков."""
+    party, actor = _for_edit(notification_id, party_id, actor, version, officer_only=True)
+    previous = party.members.filter(is_leader=True).first()
+    previous_id = previous.user_id if previous else None
+    if previous_id == user_id:
+        return party.roster.version
+    if user_id is not None:
+        member = _member(party, user_id)
+        _check_player(party.roster, user_id)
+    if previous:
+        previous.is_leader = False
+        previous.save(update_fields=['is_leader'])
+    if user_id is not None:
+        member.is_leader = True
+        member.save(update_fields=['is_leader'])
+    return _finish(
+        party.roster, actor,
+        {'ID лидера': previous_id},
+        {'Отряд': party.number, 'ID лидера': user_id},
+    )

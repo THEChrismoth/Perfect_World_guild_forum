@@ -6,7 +6,9 @@ from journals.models import ActionEntry
 from core.models import ModuleSettings
 from notifications.utils import VOTE_BUTTON, build_message_html, save_notification_batch
 from notifications.models import Notification
-from .models import EventNotification, EventRosterEntry, Party
+from .models import (
+    DatedParty, DatedPartyMember, DatedRoster, Event, EventNotification, EventRosterEntry, Party,
+)
 
 
 def visible_invitations(user):
@@ -61,7 +63,7 @@ def send_event_notification(notification_id, *, actor=None):
         return 0
     try:
         notification = (
-            EventNotification.objects.select_for_update(of=('self',))
+            EventNotification.objects.select_for_update(of=('self', 'event_type'))
             .select_related('event_type')
             .get(id=notification_id)
         )
@@ -111,13 +113,12 @@ def send_event_notification(notification_id, *, actor=None):
     notification.sent_to_users.set(users)
     sent_count = len(users)
 
-    # Состав фиксируется один раз: последующее редактирование не меняет историю.
-    from .models import Event
-
+    # Обе копии строятся из одного набора назначений под блокировкой общего состава.
     Event.objects.select_for_update().get(event_type=event_type)
     invited_ids = {user.pk for user in users}
     entries = {}
-    for party in Party.objects.filter(event__event_type=event_type).prefetch_related('members'):
+    parties = Party.objects.filter(event__event_type=event_type).prefetch_related('members')
+    for party in parties:
         if party.leader_id in invited_ids:
             entries.setdefault(party.leader_id, (party.number, True))
         for member in party.members.all():
@@ -131,6 +132,19 @@ def send_event_notification(notification_id, *, actor=None):
             for user_id, (number, leader) in entries.items()
         ]
     )
+
+    roster = DatedRoster.objects.create(notification=notification)
+    dated = DatedParty.objects.bulk_create([
+        DatedParty(roster=roster, number=party.number, capacity=event_type.party_size)
+        for party in parties
+    ])
+    by_number = {party.number: party for party in dated}
+    DatedPartyMember.objects.bulk_create([
+        DatedPartyMember(
+            roster=roster, party=by_number[number], user_id=user_id, is_leader=leader
+        )
+        for user_id, (number, leader) in entries.items()
+    ])
 
     # Обновляем время отправки.
     notification.sent_at = timezone.now()

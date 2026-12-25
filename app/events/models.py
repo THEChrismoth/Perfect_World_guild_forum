@@ -295,6 +295,55 @@ class EventNotification(models.Model):
         return start + datetime.timedelta(minutes=self.duration_minutes) if start else None
 
 
+class DatedRoster(models.Model):
+    """Редактируемый состав одного проведения с общей версией всех отрядов."""
+
+    notification = models.OneToOneField(
+        EventNotification, on_delete=models.CASCADE, related_name='dated_roster'
+    )
+    version = models.PositiveBigIntegerField(default=1)
+
+    class Meta:
+        verbose_name = 'Состав на дату'
+        verbose_name_plural = 'Составы на даты'
+
+
+class DatedParty(models.Model):
+    """Отряд с номером и размером на момент отправки приглашения."""
+
+    roster = models.ForeignKey(DatedRoster, on_delete=models.CASCADE, related_name='parties')
+    number = models.PositiveIntegerField('Номер отряда')
+    capacity = models.PositiveIntegerField('Вместимость')
+
+    class Meta:
+        verbose_name = 'Отряд на дату'
+        verbose_name_plural = 'Отряды на дату'
+        ordering = ['number']
+        constraints = [
+            models.UniqueConstraint(fields=['roster', 'number'], name='unique_dated_party_number'),
+        ]
+
+
+class DatedPartyMember(models.Model):
+    """Место игрока на дату, включая место лидера."""
+
+    roster = models.ForeignKey(DatedRoster, on_delete=models.CASCADE, related_name='members')
+    party = models.ForeignKey(DatedParty, on_delete=models.CASCADE, related_name='members')
+    user = models.ForeignKey(User, on_delete=models.CASCADE)
+    is_leader = models.BooleanField('Лидер', default=False)
+
+    class Meta:
+        verbose_name = 'Участник отряда на дату'
+        verbose_name_plural = 'Участники отрядов на дату'
+        ordering = ['-is_leader', 'user_id']
+        constraints = [
+            models.UniqueConstraint(fields=['roster', 'user'], name='unique_dated_player'),
+            models.UniqueConstraint(
+                fields=['party'], condition=models.Q(is_leader=True), name='unique_dated_leader'
+            ),
+        ]
+
+
 class EventAttendance(models.Model):
     """Ответы пользователей на уведомление (кто придет/не придет)."""
 
