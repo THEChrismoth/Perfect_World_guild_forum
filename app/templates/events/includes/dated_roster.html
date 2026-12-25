@@ -1,4 +1,4 @@
-{% load static %}
+{% load static ga_admin %}
 <section class="ev-section" id="dated-roster">
     <div class="ev-section-head">
         <div>
@@ -25,8 +25,11 @@
         {% for party in dated_parties %}
         <article class="ui-card ev-party" id="dated-party-{{ party.number }}">
             <div class="ui-card-head">
-                <h3 class="ui-card-title">{% if party.mine %}Мой отряд{% else %}Отряд{% endif %} {{ party.number }}</h3>
-                <span class="ui-badge ui-badge-muted">{{ party.members|length }} / {{ party.capacity }}</span>
+                <h3 class="ui-card-title">{% ga_icon 'users' %}{% if party.mine %}Мой отряд{% else %}Отряд{% endif %} {{ party.number }}</h3>
+                <div class="ev-party-load">
+                    <meter class="ev-meter" min="0" max="{{ party.capacity }}" value="{{ party.members|length }}" aria-label="Занято мест"></meter>
+                    <span><strong>{{ party.members|length }}</strong> / {{ party.capacity }}</span>
+                </div>
             </div>
             {% if not party.has_leader %}<p class="ev-muted">Лидер не назначен</p>{% endif %}
             {% for member in party.members %}

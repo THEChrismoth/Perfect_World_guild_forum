@@ -140,6 +140,57 @@
 #dated-roster [hidden] { display: none; }
 #dated-roster article:target { outline: 2px solid var(--accent); }
 #dated-roster .ev-free { margin-top: 16px; }
-#dated-roster .ev-transfer select { flex: 1 1 150px; }
-#dated-roster .ev-transfer button { white-space: normal; }
-#dated-roster .ui-card-head { flex-wrap: wrap; }
+#dated-roster .ev-parties { grid-template-columns: repeat(auto-fit, minmax(min(100%, 360px), 1fr)); align-items: start; }
+#dated-roster .ui-card-head { margin-bottom: 0; padding-bottom: 14px; border-bottom: 1px solid var(--hairline); }
+#dated-roster .ui-card-title, .ev-party-load { display: flex; align-items: center; gap: 9px; }
+#dated-roster .ui-card-title .ga-icon { width: 19px; height: 19px; color: var(--accent-light); }
+.ev-party-load { color: var(--text-muted); font-size: 13px; font-variant-numeric: tabular-nums; }
+.ev-party-load strong { color: var(--text-strong); }
+.ev-party-load .ev-meter { width: clamp(40px, 12vw, 82px); margin: 0; }
+#dated-roster .ev-party > p { margin: 14px 0 0; font-size: 13px; }
+.ev-dated-player { flex-wrap: nowrap; gap: 12px; padding: 14px 0; }
+.ev-dated-player:last-child { padding-bottom: 0; }
+.ev-dated-player .ev-avatar { width: 40px; height: 40px; flex-basis: 40px; border: 1px solid var(--hairline); }
+.ev-dated-player .ev-avatar img, .ev-dated-player .ev-avatar svg { width: 24px; height: 24px; }
+.ev-dated-player .ev-member-copy { flex-flow: row wrap; align-items: center; gap: 4px 9px; min-width: 0; }
+.ev-dated-player .ev-member-copy a { font-size: 15px; font-weight: 600; }
+.ev-dated-player .ev-member-copy a:hover { color: var(--accent-light); }
+.ev-dated-player .ev-leader { font-size: 11px; gap: 4px; padding: 3px 7px; }
+.ev-dated-player .ev-leader svg { width: 12px; height: 12px; fill: currentColor; }
+.ev-player-meta { flex-basis: 100%; display: flex; align-items: center; flex-wrap: wrap; gap: 3px 12px; font-size: 12px; color: var(--text-muted); }
+.ev-page .ev-player-meta [data-status] { color: var(--text-secondary); }
+.ev-page .ev-player-meta [data-status]::before { width: 7px; height: 7px; }
+
+.ev-player-actions { position: relative; flex: none; }
+.ev-player-actions summary::-webkit-details-marker { display: none; }
+.ev-player-actions > summary { min-width: 38px; padding: 0 9px; font-size: 13px; color: var(--accent-light); }
+.ev-player-actions > summary:has(.ev-dots) { color: var(--text-secondary); }
+.ev-player-actions[open] > summary { color: var(--accent-light); background: var(--hover); }
+.ev-dots { width: 4px; height: 4px; background: currentColor; border-radius: 50%; box-shadow: -7px 0, 7px 0; }
+.ev-player-menu {
+    position: absolute;
+    z-index: 5;
+    right: 0;
+    top: calc(100% + 6px);
+    width: min(244px, 100vw - 76px);
+    max-height: 48vh;
+    overflow-y: auto;
+    padding: 6px;
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    background: var(--surface);
+    box-shadow: 0 12px 32px rgba(var(--shade-rgb), .22);
+}
+.ev-player-actions.ev-open-up .ev-player-menu { top: auto; bottom: calc(100% + 6px); }
+.ev-player-menu .ui-btn-ghost { width: 100%; justify-content: flex-start; font-size: 13px; padding: 0 10px; gap: 10px; color: var(--text); }
+.ev-player-menu [value="remove"] { color: var(--danger); }
+.ev-player-menu [value="remove"]:hover { background: rgba(var(--danger-rgb), .1); }
+.ev-player-move summary svg:last-child { margin-left: auto; }
+.ev-player-move[open] summary svg:last-child { transform: rotate(180deg); }
+.ev-destination { display: grid; gap: 10px; padding: 8px; color: var(--text-secondary); }
+.ev-destination select { min-width: 0; font-size: 13px; }
+@media (max-width: 480px) {
+    .ev-dated-player { gap: 8px; }
+    .ev-dated-player .ev-avatar { width: 34px; height: 34px; flex-basis: 34px; }
+    .ev-player-menu .ui-btn-ghost { height: 44px; }
+}

@@ -68,6 +68,10 @@ class DatedEditorTests(DatedSetup, TestCase):
         for text in ('Состав на ивент', 'Постоянные отряды', 'Без отряда', 'Не ответил',
                      'data-status="yes"', 'data-status="maybe"', self.a.profile.get_icon_url()):
             self.assertContains(page, text)
+        self.assertContains(page, 'aria-label="Действия · player0"')
+        self.assertContains(page, 'aria-label="Добавить в отряд · player3"')
+        self.assertContains(page, 'Подтвердить перевод', count=2)
+        self.assertContains(page, 'aria-label="Занято мест"', count=2)
         self.assertEqual(self.client.get(self.change).status_code, 405)
         self.assertEqual(self.post('leader', self.member).status_code, 302)
         self.assertTrue(self.left.members.get(user=self.member).is_leader)
@@ -96,6 +100,9 @@ class DatedEditorTests(DatedSetup, TestCase):
         page = self.client.get(self.results)
         self.assertContains(page, self.change)
         self.assertNotContains(page, 'Назначить лидером')
+        self.assertNotContains(page, 'Подтвердить перевод')
+        self.assertNotContains(page, 'aria-label="Действия · player2"')
+        self.assertContains(page, 'aria-label="Действия · player0"')
         self.assertEqual(self.post('leader', self.a, 2).status_code, 403)
         self.assertEqual(self.post('add', self.other, 2, party=self.right.pk).status_code, 403)
         self.post('remove', self.a, 2)
