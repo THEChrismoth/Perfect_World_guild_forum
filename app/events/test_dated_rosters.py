@@ -16,6 +16,8 @@ from .dated_rosters import (
     get_dated_roster,
     move_dated_member,
     remove_dated_member,
+    replace_dated_member,
+    set_dated_reserve,
     set_dated_leader,
 )
 from .models import DatedRoster, EventNotification
@@ -112,6 +114,73 @@ class DatedEditorTests(DatedSetup, TestCase):
         self.assertNotContains(self.client.get(self.results), self.change)
         self.client.force_login(self.b)
         self.assertEqual(self.client.get(self.results).status_code, 404)
+
+    def test_reserve_and_replacement(self):
+        from journals.models import ActionEntry
+
+        for player in (self.member, self.other):
+            player.profile.player_class = 'var'
+            player.profile.save()
+        vote = self.date.attendances.create(user=self.member, status='yes')
+        self.date.attendances.create(user=self.other, status='yes', comment='<запасной>')
+        self.post('reserve', self.other, party='')
+        save_party_roster(self.second, self.b, [self.other], actor=self.other)
+        self.assertIsNone(self.roster.members.get(user=self.other).party_id)
+        self.date.sent_to_users.add(self.b)
+        self.assertContains(self.client.get(self.results), '&lt;запасной&gt;')
+        self.post('release', self.other, 2)
+        self.assertFalse(self.roster.members.filter(user=self.other).exists())
+        self.post('reserve', self.other, 3)
+        self.client.force_login(self.a)
+        vote.status = 'no'
+        vote.save()
+        page = self.client.get(self.results)
+        self.assertContains(page, 'Нужна замена')
+        self.assertContains(page, 'Резерв · 1')
+        self.assertNotContains(page, 'запасной')
+        self.assertTrue(self.left.members.filter(user=self.member).exists())
+        page = self.client.get(self.results, {'replace': self.member.pk})
+        self.assertEqual(page.context['replacements'], [self.other, self.b])
+        self.assertEqual(self.post('release', self.other, 4).status_code, 403)
+        params = dict(target=self.other.pk)
+        foreign = self.post('replace', self.member, 4, party=self.right.pk, **params)
+        self.assertEqual(foreign.status_code, 403)
+        self.assertEqual(self.post('replace', self.a, 4, **params).status_code, 403)
+        self.post('replace', self.member, 4, **params)
+        self.assertTrue(self.left.members.filter(user=self.other).exists())
+        self.assertFalse(self.roster.members.filter(user=self.member).exists())
+        self.assertTrue(self.first.members.filter(user=self.member).exists())
+        self.assertTrue(self.second.members.filter(user=self.other).exists())
+        self.assertTrue(self.date.roster_entries.filter(user=self.member).exists())
+        log = ActionEntry.objects.filter(actor=self.a, action=ActionEntry.Action.ROSTER).latest('pk')
+        self.assertEqual(log.changes['Замена'], [self.member.pk, self.other.pk])
+        self.assertEqual(log.changes['Дата'][1], self.date.event_date.isoformat())
+
+    def test_reserve_from_party_and_back(self):
+        self.post('reserve', self.member)
+        self.assertIsNone(self.roster.members.get(user=self.member).party_id)
+        with self.assertRaises(IntegrityError), transaction.atomic():
+            self.roster.members.create(user=self.member, party=self.right)
+        self.post('add', self.member, 2)
+        self.assertEqual(self.roster.members.get(user=self.member).party_id, self.left.pk)
+        self.assertFalse(self.roster.removed_players.filter(pk=self.member.pk).exists())
+
+    def test_replacement_rechecks_availability_and_rolls_back(self):
+        self.post('reserve', self.other)
+        vote = self.date.attendances.create(user=self.other, status='no')
+        page = self.client.get(self.results, {'replace': self.member.pk})
+        self.assertEqual(page.context['replacements'], [])
+        for target in (self.other, self.member, self.a, self.b):
+            self.post('replace', self.member, 2, target=target.pk)
+        vote.delete()
+        with patch('events.dated_rosters.record_action', side_effect=RuntimeError):
+            with self.assertRaises(RuntimeError):
+                replace_dated_member(*self.args, self.member.pk, self.other.pk,
+                                     actor=self.other, version=2)
+        self.roster.refresh_from_db()
+        self.assertEqual(self.roster.version, 2)
+        self.assertIsNone(self.roster.members.get(user=self.other).party_id)
+        self.assertTrue(self.left.members.filter(user=self.member).exists())
 
     def test_closed_and_legacy(self):
         EventNotification.objects.filter(pk=self.date.pk).update(points_processed_at=timezone.now())
@@ -327,6 +396,34 @@ class DatedRosterTests(DatedSetup, TestCase):
 
 
 class ConcurrentDatedRosterTests(DatedSetup, TransactionTestCase):
+    def test_two_parties_claim_one_reserve(self):
+        db = connections['default']
+        if db.vendor == 'sqlite' and db.is_in_memory_db():
+            self.skipTest('Для параллельных транзакций нужна файловая SQLite или PostgreSQL.')
+        move_dated_member(*self.args, self.right.pk, self.member.pk, **self.officer)
+        set_dated_reserve(self.date.pk, self.other.pk, reserve=True, actor=self.other, version=2)
+        barrier = Barrier(2)
+
+        def submit(pair):
+            party, player = pair
+            try:
+                barrier.wait(timeout=10)
+                replace_dated_member(
+                    self.date.pk, party.pk, player.pk, self.other.pk, actor=self.other, version=3
+                )
+                return 'saved'
+            except ValidationError as error:
+                return error.code
+            finally:
+                connections.close_all()
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            results = list(pool.map(submit, [(self.left, self.a), (self.right, self.member)]))
+        self.assertCountEqual(results, ['saved', 'stale_roster'])
+        self.assertIsNotNone(self.roster.members.get(user=self.other).party_id)
+        self.assertEqual(self.roster.members.count(), 2)
+        self.assertTrue(self.first.members.filter(user=self.member).exists())
+
     @skipUnlessDBFeature('has_select_for_update')
     def test_only_one_editor_can_commit_same_version(self):
         barrier = Barrier(2)

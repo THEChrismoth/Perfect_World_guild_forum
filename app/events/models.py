@@ -328,10 +328,12 @@ class DatedParty(models.Model):
 
 
 class DatedPartyMember(models.Model):
-    """Место игрока на дату, включая место лидера."""
+    """Назначение на дату. Пустой отряд обозначает резерв."""
 
     roster = models.ForeignKey(DatedRoster, on_delete=models.CASCADE, related_name='members')
-    party = models.ForeignKey(DatedParty, on_delete=models.CASCADE, related_name='members')
+    party = models.ForeignKey(
+        DatedParty, on_delete=models.CASCADE, related_name='members', null=True
+    )
     user = models.ForeignKey(User, on_delete=models.CASCADE)
     is_leader = models.BooleanField('Лидер', default=False)
 
@@ -340,6 +342,10 @@ class DatedPartyMember(models.Model):
         verbose_name_plural = 'Участники отрядов на дату'
         ordering = ['-is_leader', 'user_id']
         constraints = [
+            models.CheckConstraint(
+                condition=models.Q(is_leader=False) | models.Q(party__isnull=False),
+                name='dated_leader_has_party',
+            ),
             models.UniqueConstraint(fields=['roster', 'user'], name='unique_dated_player'),
             models.UniqueConstraint(
                 fields=['party'], condition=models.Q(is_leader=True), name='unique_dated_leader'

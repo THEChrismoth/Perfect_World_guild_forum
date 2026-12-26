@@ -36,9 +36,14 @@ def _lock_date(notification_id, actor):
 def get_dated_roster(notification_id, *, actor):
     """Вернуть согласованный состав с версией или None для даты без состава."""
     date, _ = _lock_date(notification_id, actor)
-    return DatedRoster.objects.filter(notification=date).prefetch_related(
-        'parties__members__user__profile'
-    ).first()
+    roster = (
+        DatedRoster.objects.filter(notification=date)
+        .prefetch_related('parties__members__user__profile')
+        .first()
+    )
+    if roster:
+        roster.reserve_ids = set(roster.members.filter(party=None).values_list('user_id', flat=True))
+    return roster
 
 
 def _party(roster, party_id):
@@ -56,19 +61,29 @@ def _can_manage(party, actor, officer_only=False):
     )
 
 
-def _for_edit(notification_id, party_id, actor, version, *, officer_only=False):
-    """Проверить полномочия, срок и версию внутри транзакции изменения."""
+def _editable_roster(notification_id, actor):
+    """Проверить доступ и срок внутри транзакции изменения."""
     date, actor = _lock_date(notification_id, actor)
     if date.event_type.archived_at or not date.event_type.is_active:
         raise PermissionDenied
     if not date.response_open or not hasattr(date, 'dated_roster'):
         raise ValidationError('Состав на эту дату недоступен для изменения.')
-    roster = date.dated_roster
+    return date.dated_roster, actor
+
+
+def _check_version(roster, version):
+    """Отклонить правку устаревшей версии."""
+    if version != roster.version:
+        raise ValidationError('Состав изменился. Обновите страницу.', code='stale_roster')
+
+
+def _for_edit(notification_id, party_id, actor, version, *, officer_only=False):
+    """Проверить право редактировать выбранный отряд."""
+    roster, actor = _editable_roster(notification_id, actor)
     party = _party(roster, party_id)
     if not _can_manage(party, actor, officer_only):
         raise PermissionDenied
-    if version != roster.version:
-        raise ValidationError('Состав изменился. Обновите страницу.', code='stale_roster')
+    _check_version(roster, version)
     return party, actor
 
 
@@ -168,17 +183,79 @@ def fill_dated_parties(permanent, player_ids, *, actor):
             _finish(roster, editor, {}, {'Отряд': party.number, 'Из постоянного состава': incoming})
 
 
+def _assign(party, user_id):
+    """Занять место свободным приглашённым или запасным."""
+    roster = party.roster
+    _check_player(roster, user_id)
+    slot = roster.members.filter(user_id=user_id).first()
+    if slot is None:
+        roster.members.create(party=party, user_id=user_id)
+    elif slot.party_id is None:
+        slot.party = party
+        slot.save(update_fields=['party'])
+    else:
+        raise ValidationError('Игрок уже назначен в отряд на эту дату.')
+    roster.removed_players.remove(user_id)
+
+
+@transaction.atomic
+def set_dated_reserve(notification_id, user_id, *, reserve, actor, version):
+    """Перевести игрока в резерв или вернуть в список без отряда."""
+    roster, actor = _editable_roster(notification_id, actor)
+    if not actor.has_perm('events.change_party'):
+        raise PermissionDenied
+    _check_version(roster, version)
+    slot = roster.members.filter(user_id=user_id).select_related('party').first()
+    if reserve:
+        _check_player(roster, user_id)
+        if slot and not slot.party_id:
+            raise ValidationError('Игрок уже в резерве.')
+        if slot:
+            roster.removed_players.add(user_id)
+            roster.members.filter(pk=slot.pk).update(party=None, is_leader=False)
+        else:
+            roster.members.create(user_id=user_id, party=None)
+    elif slot and not slot.party_id:
+        slot.delete()
+    else:
+        raise ValidationError('Игрок не в резерве.')
+    before = {'Отряд': slot.party.number} if slot and slot.party_id else {}
+    return _finish(roster, actor, before, {'ID игрока': user_id, 'Резерв': reserve})
+
+
+@transaction.atomic
+def replace_dated_member(notification_id, party_id, user_id, replacement_id, *, actor, version):
+    """Заменить участника без передачи лидерства и записать обе стороны замены."""
+    party, actor = _for_edit(notification_id, party_id, actor, version)
+    member = _member(party, user_id)
+    if member.is_leader and not actor.has_perm('events.change_party'):
+        raise PermissionDenied
+    roster = party.roster
+    if roster.notification.attendances.filter(user_id=replacement_id, status='no').exists():
+        raise ValidationError('Игрок отказался от участия. Выберите другую замену.')
+    if user_id == replacement_id:
+        raise ValidationError('Выберите другого игрока.')
+    roster.removed_players.add(user_id)
+    member.delete()
+    _assign(party, replacement_id)
+    return _finish(
+        roster, actor,
+        {'Замена': user_id, 'Лидер': member.is_leader},
+        {
+            'Замена': replacement_id,
+            'Отряд': party.number,
+            'Дата': roster.notification.event_date.isoformat(),
+        },
+    )
+
+
 @transaction.atomic
 def add_dated_member(notification_id, party_id, user_id, *, actor, version):
     """Добавить свободного приглашённого в отряд."""
     party, actor = _for_edit(notification_id, party_id, actor, version)
     roster = party.roster
-    _check_player(roster, user_id)
-    if roster.members.filter(user_id=user_id).exists():
-        raise ValidationError('Игрок уже назначен в отряд на эту дату.')
     _check_capacity(party)
-    roster.members.create(party=party, user_id=user_id)
-    roster.removed_players.remove(user_id)
+    _assign(party, user_id)
     return _finish(roster, actor, {}, {'Отряд': party.number, 'ID игрока': user_id})
 
 

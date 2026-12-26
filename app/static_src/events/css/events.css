@@ -149,6 +149,11 @@
 .ev-party-load .ev-meter { width: clamp(40px, 12vw, 82px); margin: 0; }
 #dated-roster .ev-party > p { margin: 14px 0 0; font-size: 13px; }
 .ev-dated-player { flex-wrap: nowrap; gap: 12px; padding: 14px 0; }
+.ev-dated-player .ev-comment, .ev-dated-player .ev-warning, .ev-dated-player .ev-find {
+    flex-basis: 100%; overflow-wrap: anywhere; white-space: normal; font-size: 13px;
+}
+.ev-dated-player .ev-warning { color: var(--danger); }
+.ev-dated-player .ev-member-copy .ev-find { color: var(--accent-light); font-size: 13px; }
 .ev-dated-player:last-child { padding-bottom: 0; }
 .ev-dated-player .ev-avatar { width: 40px; height: 40px; flex-basis: 40px; border: 1px solid var(--hairline); }
 .ev-dated-player .ev-avatar img, .ev-dated-player .ev-avatar svg { width: 24px; height: 24px; }

@@ -261,7 +261,7 @@ def vote_results(request, notification_id):
         'notification': notification,
         'event_type': notification.event_type,
         'stats': stats,
-        **roster_context(notification, request.user),
+        **roster_context(notification, request.user, players, request.GET.get('replace')),
         'presence_rows': page,
         'presence_page': page,
         'invited_count': invited.count(),

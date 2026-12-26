@@ -1,5 +1,5 @@
 {% load ga_admin %}
-<div class="ev-member ev-dated-player" data-player="{{ player.username }} {{ player.profile.get_player_class_display }}">
+<div class="ev-member ev-dated-player" data-class="{{ player.profile.get_player_class_display }}" data-player="{{ player.username }} {{ player.profile.get_player_class_display }}">
     <span class="ev-avatar" aria-hidden="true">
         {% with icon=player.profile.get_icon_url %}
         {% if icon %}<img src="{{ icon }}" width="24" height="24" alt="">{% else %}{% ga_icon 'user' %}{% endif %}
@@ -14,8 +14,28 @@
             <span data-status="{{ answer }}">{% if answer == 'yes' %}Буду{% elif answer == 'maybe' %}Под вопросом{% elif answer == 'no' %}Не буду{% else %}Не ответил{% endif %}</span>
             {% endif %}
         </div>
+        {% if player.answer_comment %}<span class="ev-comment">{{ player.answer_comment }}</span>{% endif %}
+        {% if replacing %}
+            {% if player.preferred %}<span class="ui-badge ui-badge-success">Резерв · тот же класс</span>
+            {% elif player.reserve %}<span class="ui-badge">Резерв</span>{% endif %}
+        {% elif party.can_edit %}
+            {% if answer == 'no' %}<strong class="ev-warning">Нужна замена</strong>
+            {% elif answer == 'maybe' %}<strong class="ev-warning">Возможна замена</strong>{% endif %}
+            {% if not leader or perms.events.change_party %}
+            <a class="ui-card-link ev-find" href="?replace={{ player.pk }}#dated-roster">Найти замену</a>
+            {% endif %}
+        {% endif %}
     </div>
-    {% if free or party.can_edit and not leader or party.can_edit and perms.events.change_party %}
+    {% if replacing %}
+    <form method="post" action="{% url 'events:dated_change' notification.pk %}">
+        {% csrf_token %}
+        <input type="hidden" name="version" value="{{ roster_version }}">
+        <input type="hidden" name="party" value="{{ replacing.party_id }}">
+        <input type="hidden" name="player" value="{{ replacing.user_id }}">
+        <input type="hidden" name="target" value="{{ player.pk }}">
+        <button class="ui-btn ui-btn-primary ui-btn-sm" name="action" value="replace" aria-label="Заменить на {{ player.username }}">Заменить</button>
+    </form>
+    {% elif free or party.can_edit and not leader or party.can_edit and perms.events.change_party %}
     <details class="ev-player-actions" name="dated-player-actions">
         <summary class="ui-btn ui-btn-ghost" aria-label="{% if free %}Добавить в отряд{% else %}Действия{% endif %} · {{ player.username }}">
             {% if free %}{% ga_icon 'plus' %}Добавить{% else %}<span class="ev-dots" aria-hidden="true"></span>{% endif %}
@@ -50,6 +70,13 @@
                     <button class="ui-btn ui-btn-primary ui-btn-sm" name="action" value="{% if free %}add{% else %}move{% endif %}">{% if free %}Добавить в отряд{% else %}Подтвердить перевод{% endif %}</button>
                 </div>
             {% if not free %}</details>{% endif %}
+            {% endif %}
+            {% if perms.events.change_party %}
+            {% if player.reserve %}
+            <button class="ui-btn ui-btn-ghost" name="action" value="release" formnovalidate>Вернуть в «Без отряда»</button>
+            {% else %}
+            <button class="ui-btn ui-btn-ghost" name="action" value="reserve" formnovalidate>В резерв</button>
+            {% endif %}
             {% endif %}
             {% if not free %}
             <button class="ui-btn ui-btn-ghost" name="action" value="remove" formnovalidate>{% ga_icon 'x' %}Убрать из отряда</button>
