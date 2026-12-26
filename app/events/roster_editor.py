@@ -108,6 +108,7 @@ class RosterChange(forms.Form):
     party = forms.IntegerField(min_value=1, max_value=2**63 - 1, required=False)
     player = forms.IntegerField(min_value=1, max_value=2**63 - 1)
     target = forms.IntegerField(min_value=1, max_value=2**63 - 1, required=False)
+    expand = forms.BooleanField(required=False)
     action = forms.ChoiceField(choices=[(key, key) for key in (
         'add', 'remove', 'move', 'leader', 'clear', 'reserve', 'release', 'replace'
     )])
@@ -131,9 +132,11 @@ class RosterChange(forms.Form):
         elif action == 'move':
             if not data['target']:
                 raise forms.ValidationError('Выберите отряд для перевода.')
-            dated_rosters.move_dated_member(*args, data['target'], player, **kwargs)
+            dated_rosters.move_dated_member(
+                *args, data['target'], player, expand=data['expand'], **kwargs
+            )
         elif action == 'add':
-            dated_rosters.add_dated_member(*args, player, **kwargs)
+            dated_rosters.add_dated_member(*args, player, expand=data['expand'], **kwargs)
         elif action == 'remove':
             dated_rosters.remove_dated_member(*args, player, **kwargs)
         else:

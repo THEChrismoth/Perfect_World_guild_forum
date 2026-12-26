@@ -115,6 +115,49 @@ class DatedEditorTests(DatedSetup, TestCase):
         self.client.force_login(self.b)
         self.assertEqual(self.client.get(self.results).status_code, 404)
 
+    def test_leader_can_expand_only_own_party_on_one_date(self):
+        from journals.models import ActionEntry
+
+        another = self.invite(2)
+        self.left.capacity = 2
+        self.left.save(update_fields=['capacity'])
+        self.post('reserve', self.other)
+        self.client.force_login(self.a)
+        page = self.client.get(self.results)
+        self.assertContains(page, f'<option value="{self.left.pk}">Отряд 1 · 2/2 · +1 место</option>')
+        denied = self.post('add', self.other, 2, party=self.right.pk, expand='1')
+        self.assertEqual(denied.status_code, 403)
+        self.post('add', self.other, 2, expand='1')
+        self.date.sent_to_users.add(self.b)
+        self.post('add', self.b, 2, expand='1')
+        self.left.refresh_from_db()
+        self.assertEqual(self.left.capacity, 3)
+        self.assertEqual(self.left.members.count(), 3)
+        self.assertTrue(self.left.members.filter(user=self.other).exists())
+        log = ActionEntry.objects.filter(actor=self.a, action=ActionEntry.Action.ROSTER).latest('pk')
+        self.assertEqual(log.changes['Вместимость'], [2, 3])
+        self.post('add', self.b, 3, expand='1')
+        self.left.refresh_from_db()
+        self.assertEqual(self.left.capacity, 4)
+        self.kind.refresh_from_db()
+        self.assertEqual(self.kind.party_size, 3)
+        self.assertEqual(another.dated_roster.parties.get(number=self.left.number).capacity, 3)
+        self.assertFalse(self.first.members.filter(user=self.other).exists())
+
+    def test_expansion_rolls_back_and_only_applies_when_full(self):
+        self.left.capacity = 2
+        self.left.save(update_fields=['capacity'])
+        self.post('add', self.b, expand='1')
+        self.left.refresh_from_db()
+        self.assertEqual(self.left.capacity, 2)
+        self.post('add', self.other, party=self.right.pk, expand='1')
+        self.post('move', self.other, 2, party=self.right.pk, target=self.left.pk, expand='1')
+        self.left.refresh_from_db()
+        self.right.refresh_from_db()
+        self.assertEqual(self.left.capacity, 3)
+        self.assertEqual(self.right.capacity, 3)
+        self.assertTrue(self.left.members.filter(user=self.other).exists())
+
     def test_reserve_and_replacement(self):
         from journals.models import ActionEntry
 

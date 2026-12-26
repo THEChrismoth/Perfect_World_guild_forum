@@ -104,10 +104,16 @@ def _check_player(roster, user_id):
         raise ValidationError('Выберите активного члена гильдии из числа приглашённых.')
 
 
-def _check_capacity(party):
-    """Проверить наличие места с учётом лидера."""
-    if party.members.count() >= party.capacity:
+def _ensure_place(party, expand, before, after):
+    """При необходимости добавить одно место на дату и отметить изменение для журнала."""
+    if party.members.count() < party.capacity:
+        return
+    if not expand:
         raise ValidationError('В отряде нет свободных мест.')
+    before['Вместимость'] = party.capacity
+    party.capacity += 1
+    party.save(update_fields=['capacity'])
+    after['Вместимость'] = party.capacity
 
 
 def _member(party, user_id):
@@ -250,13 +256,15 @@ def replace_dated_member(notification_id, party_id, user_id, replacement_id, *, 
 
 
 @transaction.atomic
-def add_dated_member(notification_id, party_id, user_id, *, actor, version):
+def add_dated_member(notification_id, party_id, user_id, *, actor, version, expand=False):
     """Добавить свободного приглашённого в отряд."""
     party, actor = _for_edit(notification_id, party_id, actor, version)
     roster = party.roster
-    _check_capacity(party)
+    before = {}
+    after = {'Отряд': party.number, 'ID игрока': user_id}
+    _ensure_place(party, expand, before, after)
     _assign(party, user_id)
-    return _finish(roster, actor, {}, {'Отряд': party.number, 'ID игрока': user_id})
+    return _finish(roster, actor, before, after)
 
 
 @transaction.atomic
@@ -273,7 +281,9 @@ def remove_dated_member(notification_id, party_id, user_id, *, actor, version):
 
 
 @transaction.atomic
-def move_dated_member(notification_id, party_id, target_id, user_id, *, actor, version):
+def move_dated_member(
+    notification_id, party_id, target_id, user_id, *, actor, version, expand=False
+):
     """Перевести игрока в другой отряд этой даты рядовым участником."""
     party, actor = _for_edit(notification_id, party_id, actor, version, officer_only=True)
     target = _party(party.roster, target_id)
@@ -281,12 +291,13 @@ def move_dated_member(notification_id, party_id, target_id, user_id, *, actor, v
         raise ValidationError('Выберите другой отряд.')
     member = _member(party, user_id)
     _check_player(party.roster, user_id)
-    _check_capacity(target)
     before = {'Отряд': party.number, 'Лидер': member.is_leader}
+    after = {'Отряд': target.number, 'ID игрока': user_id}
+    _ensure_place(target, expand, before, after)
     member.party = target
     member.is_leader = False
     member.save(update_fields=['party', 'is_leader'])
-    return _finish(party.roster, actor, before, {'Отряд': target.number, 'ID игрока': user_id})
+    return _finish(party.roster, actor, before, after)
 
 
 @transaction.atomic

@@ -59,11 +59,12 @@
             {% endif %}
                 <div class="ev-destination">
                     {% if leader %}<small>В новом отряде игрок станет участником.</small>{% endif %}
+                    <input type="hidden" name="expand" value="1">
                     <select class="ui-input" aria-label="Отряд для {{ player.username }}" name="{% if free %}party{% else %}target{% endif %}" required>
                         <option value="">Выберите отряд</option>
                         {% for target in dated_parties %}
                             {% if target.id != party.id %}
-                            <option value="{{ target.id }}" {% if target.members|length >= target.capacity %}disabled{% endif %}>Отряд {{ target.number }} · {{ target.members|length }}/{{ target.capacity }}</option>
+                            <option value="{{ target.id }}">Отряд {{ target.number }} · {{ target.members|length }}/{{ target.capacity }}{% if target.members|length >= target.capacity %} · +1 место{% endif %}</option>
                             {% endif %}
                         {% endfor %}
                     </select>
