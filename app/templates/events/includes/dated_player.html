@@ -18,6 +18,8 @@
         {% if replacing %}
             {% if player.preferred %}<span class="ui-badge ui-badge-success">Резерв · тот же класс</span>
             {% elif player.reserve %}<span class="ui-badge">Резерв</span>{% endif %}
+        {% elif player.manual_reserve %}
+            <span class="ui-badge ui-badge-muted">Назначен вручную</span>
         {% elif party.can_edit %}
             {% if answer == 'no' %}<strong class="ev-warning">Нужна замена</strong>
             {% elif answer == 'maybe' %}<strong class="ev-warning">Возможна замена</strong>{% endif %}

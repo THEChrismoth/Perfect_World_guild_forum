@@ -376,6 +376,9 @@ class EventAttendance(models.Model):
     )
     status = models.CharField('Статус', max_length=10, choices=STATUS_CHOICES)
     comment = models.TextField('Комментарий', blank=True)
+    reserve_excluded = models.BooleanField(
+        'Исключён из автоматического резерва', default=False, editable=False
+    )
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 

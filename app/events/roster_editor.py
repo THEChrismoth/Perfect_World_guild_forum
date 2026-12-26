@@ -71,6 +71,7 @@ def roster_context(date, actor, comment_players, replace_id=None):
     for player in candidates:
         annotate(player)
         player.reserve = player.pk in reserves
+        player.manual_reserve = player.pk in roster.manual_reserve_ids
     if replacing:
         wanted = player_class(replacing.user)
         candidates = [p for p in candidates if p.answer != 'no']

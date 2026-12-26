@@ -13,7 +13,7 @@
         <h3>Замена для {{ replacing.user.username }} · Отряд {{ replacing.party.number }}</h3>
         <a class="ui-card-link" href="?page={{ presence_page.number }}#dated-party-{{ replacing.party.number }}">Отмена</a>
     </div>
-    <p class="ev-muted">Сначала показаны запасные того же класса с ответом «Буду». После замены {{ replacing.user.username }} останется без отряда.{% if replacing.is_leader %} Назначьте нового лидера отдельно.{% endif %}</p>
+    <p class="ev-muted">Сначала показаны запасные того же класса с ответом «Буду». После замены {{ replacing.user.username }} {% if replacing.user.answer == 'yes' %}попадёт в резерв{% else %}останется без отряда{% endif %}.{% if replacing.is_leader %} Назначьте нового лидера отдельно.{% endif %}</p>
     {% endif %}
     <div class="ev-response-bar" data-roster-filters hidden>
         <input class="ui-input" type="search" placeholder="Ник или класс" aria-label="Найти по нику или классу">
@@ -61,6 +61,7 @@
     {% if managing %}
     <div class="ui-card ev-free">
         <h3 class="ui-card-title">Резерв · {{ reserve_players|length }}</h3>
+        <p class="ev-muted">Сюда автоматически попадают приглашённые без отряда с ответом «Буду».</p>
         {% for player in reserve_players %}
             {% include 'events/includes/dated_player.html' with answer=player.answer free=True %}
         {% empty %}

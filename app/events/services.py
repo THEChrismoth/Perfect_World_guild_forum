@@ -165,7 +165,11 @@ def save_response(notification_id, user, status, comment, *, preserve_comment=Fa
         comment = stored_comment or ''
     if len(comment) > 2000:
         raise ValidationError('Комментарий не должен превышать 2000 символов.')
+    defaults = {'status': status, 'comment': comment}
+    # Повторное «Буду» и правка комментария не отменяют решение офицера.
+    if status != 'yes':
+        defaults['reserve_excluded'] = False
     response, _ = EventAttendance.objects.update_or_create(
-        notification=notification, user=user, defaults={'status': status, 'comment': comment}
+        notification=notification, user=user, defaults=defaults
     )
     return response

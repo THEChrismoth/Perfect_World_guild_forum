@@ -21,7 +21,7 @@ from .dated_rosters import (
     set_dated_leader,
 )
 from .models import DatedRoster, EventNotification
-from .services import save_party_roster
+from .services import save_party_roster, save_response
 from .test_leaders import RosterSetup
 from .utils import send_event_notification
 
@@ -157,6 +157,63 @@ class DatedEditorTests(DatedSetup, TestCase):
         self.assertEqual(self.left.capacity, 3)
         self.assertEqual(self.right.capacity, 3)
         self.assertTrue(self.left.members.filter(user=self.other).exists())
+
+    def test_confirmed_free_player_enters_reserve_on_existing_date(self):
+        another = self.invite(2)
+        self.date.attendances.create(user=self.other, status='yes')
+        save_response(self.date.pk, self.member, 'yes', '')
+        page = self.client.get(self.results)
+        self.assertEqual(page.context['reserve_players'], [self.other])
+        self.assertEqual(page.context['available_players'], [])
+        self.assertFalse(self.roster.members.filter(user=self.other).exists())
+        self.assertFalse(get_dated_roster(another.pk, actor=self.other).reserve_ids)
+        self.client.force_login(self.a)
+        self.assertContains(self.client.get(self.results), 'Резерв · 1')
+        self.post('add', self.other)
+        self.assertTrue(self.left.members.filter(user=self.other).exists())
+        self.assertNotContains(self.client.get(self.results), 'Резерв · 1')
+        save_response(self.date.pk, self.other, 'no', '')
+        self.assertTrue(self.left.members.filter(user=self.other).exists())
+        self.assertContains(self.client.get(self.results), 'Нужна замена')
+        self.post('remove', self.other, 2)
+        self.assertEqual(self.client.get(self.results).context['available_players'], [self.other])
+
+    def test_automatic_reserve_follows_answer_and_respects_release(self):
+        def check(status, expected):
+            save_response(self.date.pk, self.other, status, 'Комментарий')
+            page = self.client.get(self.results)
+            self.assertEqual(page.context['reserve_players'], [self.other] if expected else [])
+            self.assertEqual(page.context['available_players'], [] if expected else [self.other])
+
+        check('maybe', False)
+        check('yes', True)
+        check('no', False)
+        check('yes', True)
+        check('maybe', False)
+        check('yes', True)
+        self.post('release', self.other)
+        check('yes', False)
+        check('no', False)
+        check('yes', True)
+        self.assertFalse(self.roster.members.filter(user=self.other).exists())
+
+    def test_automatic_reserve_priority_and_personal_status(self):
+        self.date.sent_to_users.add(self.b)
+        for player in (self.member, self.b):
+            player.profile.player_class = 'var'
+            player.profile.save()
+        save_response(self.date.pk, self.member, 'yes', '')
+        save_response(self.date.pk, self.b, 'yes', 'Не показывать лидеру')
+        self.client.force_login(self.b)
+        self.assertContains(self.client.get(self.results), 'Вы в резерве на эту дату.')
+        self.client.force_login(self.a)
+        page = self.client.get(self.results, {'replace': self.member.pk})
+        self.assertTrue(page.context['replacements'][0].preferred)
+        self.assertContains(page, 'попадёт в резерв')
+        self.assertNotContains(page, 'Не показывать лидеру')
+        self.post('replace', self.member, target=self.b.pk)
+        self.assertTrue(self.left.members.filter(user=self.b).exists())
+        self.assertEqual(get_dated_roster(self.date.pk, actor=self.a).reserve_ids, {self.member.pk})
 
     def test_reserve_and_replacement(self):
         from journals.models import ActionEntry

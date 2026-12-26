@@ -42,7 +42,13 @@ def get_dated_roster(notification_id, *, actor):
         .first()
     )
     if roster:
-        roster.reserve_ids = set(roster.members.filter(party=None).values_list('user_id', flat=True))
+        roster.manual_reserve_ids = set(
+            roster.members.filter(party=None).values_list('user_id', flat=True)
+        )
+        confirmed = available_players(date, roster.members.values('user_id')).filter(
+            pk__in=_automatic_responses(date).values('user_id')
+        )
+        roster.reserve_ids = roster.manual_reserve_ids.union(confirmed.values_list('pk', flat=True))
     return roster
 
 
@@ -95,6 +101,11 @@ def available_players(date, assigned):
         .exclude(pk__in=assigned)
         .distinct()
     )
+
+
+def _automatic_responses(date):
+    """Выбрать подтверждения участия без ручного исключения из резерва."""
+    return date.attendances.filter(status='yes', reserve_excluded=False)
 
 
 def _check_player(roster, user_id):
@@ -202,6 +213,9 @@ def _assign(party, user_id):
     else:
         raise ValidationError('Игрок уже назначен в отряд на эту дату.')
     roster.removed_players.remove(user_id)
+    roster.notification.attendances.filter(user_id=user_id, reserve_excluded=True).update(
+        reserve_excluded=False
+    )
 
 
 @transaction.atomic
@@ -221,10 +235,18 @@ def set_dated_reserve(notification_id, user_id, *, reserve, actor, version):
             roster.members.filter(pk=slot.pk).update(party=None, is_leader=False)
         else:
             roster.members.create(user_id=user_id, party=None)
-    elif slot and not slot.party_id:
-        slot.delete()
     else:
-        raise ValidationError('Игрок не в резерве.')
+        if slot and slot.party_id:
+            raise ValidationError('Игрок не в резерве.')
+        if not slot:
+            _check_player(roster, user_id)
+        excluded = _automatic_responses(roster.notification).filter(user_id=user_id).update(
+            reserve_excluded=True
+        )
+        if slot:
+            slot.delete()
+        elif not excluded:
+            raise ValidationError('Игрок не в резерве.')
     before = {'Отряд': slot.party.number} if slot and slot.party_id else {}
     return _finish(roster, actor, before, {'ID игрока': user_id, 'Резерв': reserve})
 
